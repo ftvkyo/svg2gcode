@@ -54,12 +54,12 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
     };
 
     let job_config = JobConfig {
-        kind: JobKind::EngraveContours {
+        job: JobKind::EngraveContours {
             depth: 0.0,
             offset: offset.unwrap_or(0.0),
         },
         input,
-        bit_shape: BitShape::V,
+        bit: BitShape::V,
         feed: 0.0,
         rpm: 0.0,
     };

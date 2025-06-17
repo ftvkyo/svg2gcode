@@ -172,14 +172,14 @@ impl FabData {
         let JobConfig {
             feed,
             rpm,
-            kind,
-            bit_shape,
+            job,
+            bit,
             ..
         } = job;
 
-        match kind {
+        match job {
             EngraveContours { depth, offset } => {
-                ensure!(bit_shape == BitShape::V, "Unsupported bit shape: {:?}", bit_shape);
+                ensure!(bit == BitShape::V, "Unsupported bit shape: {:?}", bit);
 
                 let polygons = primitives.polygons(config.resolution);
                 return Ok(FabData {
@@ -189,9 +189,9 @@ impl FabData {
                 });
             },
             CutContours { depth, depth_per_pass } => {
-                let offset = match bit_shape {
+                let offset = match bit {
                     BitShape::Square { radius } => radius,
-                    _ => bail!("Unsupported bit shape: {:?}", bit_shape),
+                    _ => bail!("Unsupported bit shape: {:?}", bit),
                 };
 
                 let polygons = primitives.polygons(config.resolution);
@@ -202,9 +202,9 @@ impl FabData {
                 });
             },
             DrillCircles { depth, radius_min, radius_max } => {
-                let bit_radius = match bit_shape {
+                let bit_radius = match bit {
                     BitShape::Square { radius } => radius,
-                    _ => bail!("Unsupported bit shape: {:?}", bit_shape),
+                    _ => bail!("Unsupported bit shape: {:?}", bit),
                 };
 
                 let holes: Vec<_> = primitives.holes()
@@ -226,9 +226,9 @@ impl FabData {
                 });
             },
             BoreCircles { depth, depth_per_turn, radius_min, radius_max } => {
-                let bit_radius = match bit_shape {
+                let bit_radius = match bit {
                     BitShape::Square { radius } => radius,
-                    _ => bail!("Unsupported bit shape: {:?}", bit_shape),
+                    _ => bail!("Unsupported bit shape: {:?}", bit),
                 };
 
                 let holes: Vec<_> = primitives.holes()

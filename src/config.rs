@@ -4,12 +4,14 @@ use anyhow::Result;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(tag = "shape")]
 pub enum BitShape {
     V,
     Square { radius: f64 },
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(tag = "kind")]
 pub enum JobKind {
     EngraveContours {
         depth: f64,
@@ -35,8 +37,8 @@ pub enum JobKind {
 #[derive(Debug, Deserialize)]
 pub struct JobConfig {
     pub input: PathBuf,
-    pub kind: JobKind,
-    pub bit_shape: BitShape,
+    pub job: JobKind,
+    pub bit: BitShape,
     pub feed: f64,
     pub rpm: f64,
 }
@@ -57,7 +59,8 @@ pub struct FabConfig {
 
 impl FabConfig {
     pub fn from_file(path: &std::path::Path) -> Result<Self> {
-        Ok(serde_norway::from_reader(std::fs::File::open(&path)?)?)
+        let content = std::fs::read_to_string(path)?;
+        Ok(toml::from_str(&content)?)
     }
 
     pub fn relative_to(mut self, path: &std::path::Path) -> Self {
