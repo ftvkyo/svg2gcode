@@ -13,6 +13,7 @@ fn kind_name(kind: &JobKind) -> &'static str {
         JobKind::Drill { .. } => "drill",
         JobKind::Bore { .. } => "bore",
         JobKind::Pins { .. } => "pins",
+        JobKind::Clear { .. } => "clear",
     }
 }
 

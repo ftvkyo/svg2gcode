@@ -86,6 +86,10 @@ pub enum JobKind {
     Pins {
         depth: f64,
     },
+    /// The board's area away from the copper.
+    Clear {
+        depth: f64,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,9 +196,10 @@ impl FromStr for FabConfig {
             let is_pins = matches!(job.kind, JobKind::Pins { .. });
             ensure!(job.input.is_some() != is_pins, "Job {name:?} should have an input unless it makes pins");
 
+            let needs_board = is_pins || matches!(job.kind, JobKind::Clear { .. }) || job.side.is_some();
             match config.board {
                 Some(_) => ensure!(is_pins || job.side().is_some(), "Job {name:?} should have a side, its input does not name one"),
-                None => ensure!(job.side.is_none() && !is_pins, "Job {name:?} needs a board for its side or pins"),
+                None => ensure!(!needs_board, "Job {name:?} needs a board for its side, pins or clearing"),
             }
         }
 

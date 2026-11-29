@@ -77,22 +77,8 @@ impl FabContourData {
         };
 
         // Exteriors clockwise and interiors counter-clockwise: climb milling with M3
-        let polygons_united = polygons_united.simplify(resolution / 5.0).orient(Direction::Reversed);
-
-        // Union and simplification can leave zero-area rings behind
-        let is_degenerate = |ring: &LineString| Polygon::new(ring.clone(), vec![]).unsigned_area() < EPSILON;
-
-        let mut contours = vec![];
-
-        for polygon in polygons_united {
-            contours.extend(polygon.interiors().into_iter().filter(|ring| !is_degenerate(ring)).cloned());
-            if !is_degenerate(polygon.exterior()) {
-                contours.push(polygon.exterior().clone());
-            }
-        }
-
         Self {
-            contours,
+            contours: rings_of(polygons_united, Direction::Reversed, resolution),
             depths,
             tabs: None,
         }
@@ -106,6 +92,25 @@ impl FabContourData {
             tabs: self.tabs,
         }
     }
+}
+
+/// The rings of `polygons`, simplified and oriented, interiors before their exterior.
+fn rings_of(polygons: MultiPolygon, direction: Direction, resolution: f64) -> Vec<LineString> {
+    let polygons = polygons.simplify(resolution / 5.0).orient(direction);
+
+    // Union and simplification can leave zero-area rings behind
+    let is_degenerate = |ring: &LineString| Polygon::new(ring.clone(), vec![]).unsigned_area() < EPSILON;
+
+    let mut rings = vec![];
+
+    for polygon in polygons {
+        rings.extend(polygon.interiors().into_iter().filter(|ring| !is_degenerate(ring)).cloned());
+        if !is_degenerate(polygon.exterior()) {
+            rings.push(polygon.exterior().clone());
+        }
+    }
+
+    rings
 }
 
 #[derive(Debug)]
@@ -168,6 +173,29 @@ impl FabOperation {
             .collect();
 
         Self::Cut(FabContourData { tabs, ..FabContourData::new(polygons, depths, bit_radius, resolution) })
+    }
+
+    /// Rings from the edge of `region`, where the tool's centre may go, inwards 0.4 tool diameters apart.
+    /// The material kept is outside them, so they run the other way round than contours around copper to climb.
+    pub fn clear(region: MultiPolygon, depth: f64, radius: f64, resolution: f64) -> Self {
+        let step = 0.8 * radius;
+        let style = BufferStyle::new(-step).line_join(LineJoin::Round(resolution / step));
+
+        let mut rings = vec![];
+        let mut area = region;
+
+        while !area.0.is_empty() {
+            rings.push(FabContourData {
+                contours: rings_of(area.clone(), Direction::Default, resolution),
+                depths: vec![depth],
+                tabs: None,
+            });
+
+            area = area.buffer_with_style(style.clone());
+            area.0.retain(|p| p.unsigned_area() > EPSILON);
+        }
+
+        Self::Engrave(rings)
     }
 
     pub fn drill(holes: Vec<Hole>, depth: f64) -> Self {
@@ -274,7 +302,7 @@ impl FabData {
 
                 FabOperation::drill(holes, depth)
             },
-            Pins { .. } => bail!("Pins are made in the board's frame, not from an SVG"),
+            Pins { .. } | Clear { .. } => bail!("Pins and clearing need the board"),
             Bore { depth, step, diameter_min, diameter_max } => {
                 ensure!(matches!(tool.shape, ToolShape::Square { .. }), "Unsupported tool shape for boring: {:?}", tool.shape);
                 let bit_radius = tool.shape.radius(depth);
@@ -411,6 +439,28 @@ mod tests {
         assert!(rings[0].contours[0].is_cw());
         assert!(rings[2].contours[0].is_ccw());
         assert_eq!(rings[0].contours[0].0.len(), rings[2].contours[0].0.len());
+    }
+
+    #[test]
+    fn clearing_rings() {
+        let region = MultiPolygon::new(vec![polygon!(
+            exterior: [(x: 0.0, y: 0.0), (x: 10.0, y: 0.0), (x: 10.0, y: 10.0), (x: 0.0, y: 10.0)],
+            interiors: [[(x: 4.0, y: 4.0), (x: 6.0, y: 4.0), (x: 6.0, y: 6.0), (x: 4.0, y: 6.0)]],
+        )]);
+
+        let FabOperation::Engrave(rings) = FabOperation::clear(region, 0.1, 0.5, 0.1) else {
+            unreachable!();
+        };
+
+        // From the edge inwards 0.4 mm apart: five across the 4 mm band, one more in its corners
+        assert_eq!(rings.len(), 6);
+
+        // The kept material is outside the region and inside its hole
+        let [hole, edge] = rings[0].contours.as_slice() else {
+            panic!("Got {:?}", rings[0].contours);
+        };
+        assert!(edge.is_ccw());
+        assert!(hole.is_cw());
     }
 
     #[test]
