@@ -180,7 +180,7 @@ impl FabData {
                     _ => bail!("Unsupported bit shape: {:?}", bit),
                 };
 
-                let polygons = primitives.polygons(config.resolution);
+                let polygons = primitives.outlines(config.resolution);
                 return Ok(FabData {
                     feed,
                     rpm,

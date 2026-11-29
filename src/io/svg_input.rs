@@ -172,7 +172,7 @@ impl PathBuilder {
 pub struct SvgPrimitives {
     pub lines: Vec<ThickLineString>,
     pub polygons: Vec<Polygon>,
-    pub outlines: Vec<Polygon>,
+    pub loops: Vec<(LineString, Option<f64>)>,
     pub circles: Vec<Circle>,
     pub rings: Vec<Circle>,
 }
@@ -182,7 +182,7 @@ impl SvgPrimitives {
         Self {
             lines: vec![],
             polygons: vec![],
-            outlines: vec![],
+            loops: vec![],
             circles: vec![],
             rings: vec![],
         }
@@ -389,7 +389,8 @@ impl SvgPrimitives {
                     if ctx.is_filled(style) {
                         self.polygons.push(polygon);
                     } else {
-                        self.outlines.push(polygon);
+                        let (exterior, _) = polygon.into_inner();
+                        self.loops.push((exterior, ctx.get_stroke_width(style).ok()));
                     }
                     return Ok(());
                 },
@@ -409,15 +410,19 @@ impl SvgPrimitives {
         Ok(())
     }
 
-    pub fn add_circle(&mut self, center: Coord, radius: f64, filled: bool) -> Result<()> {
+    /// An unfilled circle is still a drill hole.
+    pub fn add_circle(&mut self, center: Coord, radius: f64, filled: bool, stroke_width: Option<f64>, resolution: f64) -> Result<()> {
         ensure!(radius > 0.0, "Circle radius should be greater than 0");
 
         let circle = Circle::new(center, radius);
         if filled {
             self.circles.push(circle);
-        } else {
-            self.rings.push(circle);
+            return Ok(());
         }
+
+        let (exterior, _) = circle.clone().into_polygon(resolution).into_inner();
+        self.loops.push((exterior, stroke_width));
+        self.rings.push(circle);
 
         Ok(())
     }
@@ -428,16 +433,31 @@ impl SvgPrimitives {
             .map(|c| Hole::new(c.center, c.radius))
     }
 
+    /// The shapes as drawn: every stroke keeps its width, as copper does.
     pub fn polygons(mut self, resolution: f64) -> MultiPolygon {
+        self.join_all_lines();
+
+        self.circles.into_iter().map(|c| c.into_polygon(resolution))
+            .chain(self.lines.into_iter().map(|l| l.into_polygon(resolution)))
+            .chain(self.loops.into_iter().filter_map(|(l, width)| Some(ThickLineString::new(l, width?).into_polygon(resolution))))
+            .chain(self.polygons.into_iter())
+            .collect()
+    }
+
+    /// The area the shapes outline: strokes are centrelines, as on Edge.Cuts.
+    /// Closed loops and unfilled shapes nest, so one inside another is a cutout.
+    pub fn outlines(mut self, resolution: f64) -> MultiPolygon {
         self.join_all_lines();
         self.join_loops_across_widths();
 
-        // Closed loops and unfilled shapes are outlines: one inside another is a cutout, as in Edge.Cuts
         let (loops, lines): (Vec<_>, Vec<_>) = self.lines.into_iter().partition(|l| l.is_closed());
+        for line in &lines {
+            warn!("Outline does not close near {:?}", line.line().0[0]);
+        }
+
         let outlines = loops.into_iter()
-            .map(|l| l.into_polygon(resolution))
-            .chain(self.outlines.into_iter())
-            .chain(self.rings.into_iter().map(|c| c.into_polygon(resolution)))
+            .map(|l| l.into_outline())
+            .chain(self.loops.into_iter().map(|(l, _)| Polygon::new(l, vec![])))
             .fold(MultiPolygon::new(vec![]), |outlines, p| outlines.xor(&p));
 
         self.circles.into_iter().map(|c| c.into_polygon(resolution))
@@ -500,7 +520,7 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
                 let r: f64 = attrs.get("r").context("No 'r' on circle")?.parse()?;
                 let style = attrs.get("style").map(|s| Style::parse(s)).transpose()?.unwrap_or_default();
 
-                shapes.add_circle(Coord { x: cx, y: cy }, r, ctx.is_filled(&style))?;
+                shapes.add_circle(Coord { x: cx, y: cy }, r, ctx.is_filled(&style), ctx.get_stroke_width(&style).ok(), resolution)?;
             },
 
             /* Handle parser errors */
@@ -614,7 +634,7 @@ mod tests {
             <path d="M0 0 L10 0"/><path d="M10 0 L10 10"/><path d="M10 10 L0 10"/><path d="M0 10 L0 0"/>
             <path d="M3 3 L6 3"/><path d="M6 3 L6 6"/><path d="M6 6 L3 6"/><path d="M3 6 L3 3"/>
             </g></svg>"#;
-        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
+        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().outlines(0.1);
 
         assert_eq!(polygons.0.len(), 1);
         assert_eq!(polygons.0[0].interiors().len(), 1);
@@ -628,11 +648,25 @@ mod tests {
             <path style="stroke-width:0.15" d="M0 10 L0 0"/>
             <path d="M20 0 L21 0"/><path style="stroke-width:0.15" d="M21 0 L20 0"/>
             </g></svg>"#;
-        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
+        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().outlines(0.1);
 
         // The square closes, the two strokes on top of each other stay strokes
         assert_eq!(polygons.0.len(), 3);
         assert!((polygons.0[2].unsigned_area() - 100.0).abs() < 1e-6, "Got {polygons:?}");
+    }
+
+    #[test]
+    fn track_ring() {
+        // A guard ring of tracks around a pad, as drawn on copper
+        let text = r#"<svg><g style="fill:none; stroke-width:0.5">
+            <path d="M10 10 L20 10"/><path d="M20 10 L20 20"/><path d="M20 20 L10 20"/><path d="M10 20 L10 10"/></g>
+            <circle cx="15" cy="15" r="1"/></svg>"#;
+        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
+
+        assert_eq!(polygons.0.len(), 2);
+        assert!(polygons.0.iter().any(|p| p.interiors().len() == 1));
+        // 10.5 mm outside, 9.5 mm inside, the pad
+        assert!((polygons.unsigned_area() - (10.5 * 10.5 - 9.5 * 9.5 + PI)).abs() < 0.1, "Got {}", polygons.unsigned_area());
     }
 
     #[test]
@@ -644,7 +678,7 @@ mod tests {
 
         assert_eq!(shapes.holes().count(), 1);
 
-        let polygons = shapes.polygons(0.1);
+        let polygons = shapes.outlines(0.1);
         assert_eq!(polygons.0.len(), 1);
         assert_eq!(polygons.0[0].interiors().len(), 2);
     }

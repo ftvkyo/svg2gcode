@@ -1,5 +1,4 @@
 use geo::{algorithm::buffer::{BufferStyle, LineCap, LineJoin}, Area, Buffer, Coord, Euclidean, Length, LineString, Polygon, Vector2DOps};
-use log::warn;
 
 use super::{IntoPolygon, EPSILON, JOIN_TOLERANCE};
 
@@ -28,6 +27,12 @@ impl ThickLineString {
 
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()
+    }
+
+    /// The area a closed line encloses, ignoring its thickness.
+    pub fn into_outline(self) -> Polygon {
+        assert!(self.is_closed());
+        Polygon::new(self.inner, vec![])
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -105,11 +110,6 @@ impl IntoPolygon for ThickLineString {
             inner,
             thickness,
         } = self;
-
-        if inner.is_closed() {
-            warn!("Found a closed loop of lines, ignoring thickness and interpreting as a polygon.");
-            return Polygon::new(inner, vec![]);
-        }
 
         let radius = thickness / 2.0;
         let ratio = resolution / radius;
