@@ -17,3 +17,6 @@ toml = "1"
 png = "0.18"
 resvg = { version = "0.50", default-features = false }
 
+# geo, i_overlay and resvg are slow unoptimised, and the tests lean on them
+[profile.dev.package."*"]
+opt-level = 3
