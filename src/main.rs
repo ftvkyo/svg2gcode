@@ -1,21 +1,10 @@
-pub mod io;
-pub mod config;
-pub mod fab;
-pub mod shape;
-
-#[cfg(test)]
-mod tests;
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Result};
 use clap::Parser;
-use config::FabConfig;
-use fab::FabData;
-use io::gcode::make_gcode;
 use log::{error, info};
 
-use crate::{io::svg_input::process_svg, io::svg_output::make_svg};
+use svg2gcode::{config::FabConfig, fab::FabData, io::{gcode::make_gcode, svg_input::process_svg, svg_output::make_svg}};
 
 
 #[derive(Parser)]
