@@ -173,7 +173,8 @@ impl SvgPrimitives {
     pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, resolution: f64) -> Result<()> {
         let mut builder = PathBuilder::new();
 
-        for command in path_data.iter() {
+        let mut commands = path_data.iter();
+        while let Some(command) = commands.next() {
             use svg::node::element::path::{Command::*, Position::*};
 
             match command {
@@ -228,6 +229,7 @@ impl SvgPrimitives {
                     }
                 },
                 &Close => {
+                    ensure!(commands.next().is_none(), "Multiple subpaths are not supported");
                     let polygon = builder.close()?;
                     self.polygons.push(polygon);
                     return Ok(());
@@ -345,5 +347,14 @@ mod tests {
     fn parser_error() {
         let parser = svg::read(r#"<svg><path d="M0 0 L1 0 L1 1 Z"#).unwrap();
         assert!(process_svg(parser, 0.1).is_err());
+    }
+
+    #[test]
+    fn multiple_subpaths() {
+        let mut shapes = SvgPrimitives::new();
+        let data = path::Data::parse("M0 0 L1 0 L1 1 Z M2 2 L3 2 L3 3 Z").unwrap();
+
+        assert!(shapes.add_from_path(&SvgContext::new(), data, 0.1).is_err());
+        assert!(shapes.polygons.is_empty());
     }
 }
