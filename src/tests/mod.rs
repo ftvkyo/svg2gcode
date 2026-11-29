@@ -56,12 +56,11 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
 
     let job = JobKind::Isolate {
         depth: 0.0,
-        offset: offset.unwrap_or(0.0),
+        clearance: offset.unwrap_or(0.0),
     };
 
     let tool = ToolConfig {
-        shape: ToolShape::V,
-        diameter: None,
+        shape: ToolShape::V { angle: 30.0, tip: 0.0 },
         feed: 0.0,
         rpm: 0.0,
     };

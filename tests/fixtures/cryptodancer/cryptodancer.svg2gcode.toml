@@ -9,6 +9,8 @@ safe_height = 2.5
 
 [tools.v]
 shape = "v"
+angle = 30
+tip = 0.1
 feed = 240
 rpm = 12000
 
@@ -43,7 +45,7 @@ input = "cryptodancer-Edge_Cuts.svg"
 tool = "v"
 kind = "isolate"
 depth = 0
-offset = 0
+clearance = 0
 
 # Drill holes
 [[jobs]]
@@ -101,7 +103,7 @@ input = "cryptodancer-B_Cu.svg"
 tool = "v"
 kind = "isolate"
 depth = 0.1
-offset = 0.2
+clearance = 0.12
 
 # Cut the edge
 [[jobs]]

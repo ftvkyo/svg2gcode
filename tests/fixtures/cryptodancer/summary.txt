@@ -1,11 +1,11 @@
-tour cryptodancer-Edge_Cuts.svg v Isolate { depth: 0.0, offset: 0.0 }
+tour cryptodancer-Edge_Cuts.svg v Isolate { depth: 0.0, clearance: 0.0 }
   feed 240 rpm 12000
-  rapid 19.973
+  rapid 20.028
   plunges 2
   depths none
-  cut 1497.776
+  cut 1497.752
   passes cw 1 ccw 1
-  area cw 29053.844 ccw 29017.373
+  area cw 29090.325 ccw 28980.143
 drill-pads cryptodancer-B_Cu.svg d09 Drill { depth: 1.2, diameter_min: Some(2.2), diameter_max: Some(2.2) }
   feed 200 rpm 8000
   rapid 1235.823
@@ -607,14 +607,14 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 95.373 53.687 0.400
   bore 98.504 41.999 0.615
   bore 99.633 57.106 0.400
-copper-bottom cryptodancer-B_Cu.svg v Isolate { depth: 0.1, offset: 0.2 }
+copper-bottom cryptodancer-B_Cu.svg v Isolate { depth: 0.1, clearance: 0.12 }
   feed 240 rpm 12000
-  rapid 1490.904
+  rapid 1489.769
   plunges 154
   depths 0.100
-  cut 11423.027
+  cut 11420.996
   passes cw 154 ccw 0
-  area cw 6173.035 ccw 0.000
+  area cw 6136.533 ccw 0.000
 edge cryptodancer-Edge_Cuts.svg e30 Cut { depth: 1.2, step: 0.25 }
   feed 200 rpm 8000
   rapid 18.446

@@ -1,4 +1,4 @@
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{ensure, Result};
 use geo::{algorithm::{buffer::{BufferStyle, LineJoin}, orient::Direction}, unary_union, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
 use log::debug;
 
@@ -144,27 +144,24 @@ impl FabData {
     pub fn new(config: &MachineConfig, job: &JobKind, tool: &ToolConfig, primitives: SvgPrimitives) -> Result<Self> {
         use crate::config::{JobKind::*, ToolShape};
 
-        let radius = || match (tool.shape, tool.diameter) {
-            (ToolShape::Square | ToolShape::Drill, Some(diameter)) => Ok(diameter / 2.0),
-            _ => Err(anyhow!("A {:?} tool should have a diameter", tool.shape)),
-        };
+        let is_drill = matches!(tool.shape, ToolShape::Drill { .. });
 
         let operation = match *job {
-            Isolate { depth, offset } => {
-                ensure!(tool.shape == ToolShape::V, "Unsupported tool shape for isolating: {:?}", tool.shape);
+            Isolate { depth, clearance } => {
+                ensure!(!is_drill, "Unsupported tool shape for isolating: {:?}", tool.shape);
 
                 let polygons = primitives.polygons(config.resolution);
-                FabOperation::engrave_with_offset(polygons, depth, offset, config.resolution)
+                FabOperation::engrave_with_offset(polygons, depth, clearance + tool.shape.radius(depth), config.resolution)
             },
             Cut { depth, step } => {
-                ensure!(tool.shape == ToolShape::Square, "Unsupported tool shape for cutting: {:?}", tool.shape);
+                ensure!(!is_drill, "Unsupported tool shape for cutting: {:?}", tool.shape);
 
                 let polygons = primitives.outlines(config.resolution);
-                FabOperation::cut(polygons, depth, step, radius()?, config.resolution)
+                FabOperation::cut(polygons, depth, step, tool.shape.radius(depth), config.resolution)
             },
             Drill { depth, diameter_min, diameter_max } => {
-                ensure!(tool.shape != ToolShape::V, "Unsupported tool shape for drilling: {:?}", tool.shape);
-                let radius = radius()?;
+                ensure!(!matches!(tool.shape, ToolShape::V { .. }), "Unsupported tool shape for drilling: {:?}", tool.shape);
+                let radius = tool.shape.radius(depth);
 
                 let holes = primitives.holes()
                     .filter(|h| hole_filter(h, diameter_min, diameter_max))
@@ -174,8 +171,8 @@ impl FabData {
                 FabOperation::drill(holes, depth)
             },
             Bore { depth, step, diameter_min, diameter_max } => {
-                ensure!(tool.shape == ToolShape::Square, "Unsupported tool shape for boring: {:?}", tool.shape);
-                let bit_radius = radius()?;
+                ensure!(matches!(tool.shape, ToolShape::Square { .. }), "Unsupported tool shape for boring: {:?}", tool.shape);
+                let bit_radius = tool.shape.radius(depth);
 
                 let holes: Vec<_> = primitives.holes()
                     .filter(|h| hole_filter(h, diameter_min, diameter_max))

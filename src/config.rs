@@ -4,19 +4,36 @@ use anyhow::{ensure, Result};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(tag = "shape", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ToolShape {
-    V,
-    Square,
-    Drill,
+    V {
+        /// Included angle in degrees.
+        angle: f64,
+        /// Width of the flat tip.
+        tip: f64,
+    },
+    Square {
+        diameter: f64,
+    },
+    Drill {
+        diameter: f64,
+    },
+}
+
+impl ToolShape {
+    /// Radius of the cut at `depth`.
+    pub fn radius(&self, depth: f64) -> f64 {
+        match *self {
+            ToolShape::V { angle, tip } => tip / 2.0 + depth * (angle / 2.0).to_radians().tan(),
+            ToolShape::Square { diameter } | ToolShape::Drill { diameter } => diameter / 2.0,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ToolConfig {
+    #[serde(flatten)]
     pub shape: ToolShape,
-    /// Cutting diameter of square end mills and drills.
-    pub diameter: Option<f64>,
     pub feed: f64,
     pub rpm: f64,
 }
@@ -26,7 +43,8 @@ pub struct ToolConfig {
 pub enum JobKind {
     Isolate {
         depth: f64,
-        offset: f64,
+        /// Gap between the copper and the cut at the surface.
+        clearance: f64,
     },
     Cut {
         depth: f64,
@@ -119,7 +137,7 @@ mod tests {
             name = \"test\"
             outdir = \"tmp\"
             machine = {{ resolution = 0.1, safe_height = 2.5 }}
-            tools.v = {{ shape = \"v\", feed = 240, rpm = 12000 }}
+            tools.v = {{ shape = \"v\", angle = 30, tip = 0.1, feed = 240, rpm = 12000 }}
             {jobs}
         ").parse()
     }
@@ -135,17 +153,27 @@ mod tests {
 
     #[test]
     fn unknown_fields() {
-        assert!(config(&format!("{JOB}offset = 0.2")).is_ok());
-        assert!(config(&format!("{JOB}ofset = 0.2")).is_err());
-        assert!(config(&format!("{JOB}offset = 0.2\nfeed = 1")).is_err());
+        assert!(config(&format!("{JOB}clearance = 0.1")).is_ok());
+        assert!(config(&format!("{JOB}clearanse = 0.1")).is_err());
+        assert!(config(&format!("{JOB}clearance = 0.1\nfeed = 1")).is_err());
         assert!(toml::from_str::<ToolConfig>("shape = \"square\"\ndiameter = 3\nfeed = 1\nrpm = 1").is_ok());
         assert!(toml::from_str::<ToolConfig>("shape = \"square\"\nradius = 1.5\nfeed = 1\nrpm = 1").is_err());
+        assert!(toml::from_str::<ToolConfig>("shape = \"v\"\nangle = 30\nfeed = 1\nrpm = 1").is_err());
+        assert!(toml::from_str::<ToolConfig>("shape = \"v\"\nangle = 30\ntip = 0.1\ndiameter = 3\nfeed = 1\nrpm = 1").is_err());
+    }
+
+    #[test]
+    fn tool_radius() {
+        let v = ToolShape::V { angle: 90.0, tip: 0.1 };
+        assert!((v.radius(0.0) - 0.05).abs() < 1e-9);
+        assert!((v.radius(0.1) - 0.15).abs() < 1e-9);
+        assert_eq!(ToolShape::Square { diameter: 3.0 }.radius(1.0), 1.5);
     }
 
     #[test]
     fn job_references() {
-        assert!(config(&format!("{JOB}offset = 0.2{JOB}offset = 0.2")).is_err());
-        assert!(config(&format!("{}offset = 0.2", JOB.replace("\"v\"", "\"e30\""))).is_err());
-        assert!(config(&format!("{}offset = 0.2", JOB.replace("copper", "../copper"))).is_err());
+        assert!(config(&format!("{JOB}clearance = 0.1{JOB}clearance = 0.1")).is_err());
+        assert!(config(&format!("{}clearance = 0.1", JOB.replace("\"v\"", "\"e30\""))).is_err());
+        assert!(config(&format!("{}clearance = 0.1", JOB.replace("copper", "../copper"))).is_err());
     }
 }

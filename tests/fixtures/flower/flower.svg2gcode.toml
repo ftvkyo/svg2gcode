@@ -7,6 +7,8 @@ safe_height = 2.5
 
 [tools.v]
 shape = "v"
+angle = 30
+tip = 0.1
 feed = 240
 rpm = 12000
 
@@ -29,7 +31,7 @@ input = "flower-Edge_Cuts.svg"
 tool = "v"
 kind = "isolate"
 depth = 0
-offset = 0
+clearance = 0
 
 # Drill the vias
 [[jobs]]
@@ -48,7 +50,7 @@ input = "flower-B_Cu.svg"
 tool = "v"
 kind = "isolate"
 depth = 0.1
-offset = 0.2
+clearance = 0.12
 
 # Engrave the copper traces and text on the front
 [[jobs]]
@@ -57,7 +59,7 @@ input = "flower-F_Cu.svg"
 tool = "v"
 kind = "isolate"
 depth = 0.1
-offset = 0.2
+clearance = 0.12
 
 # Cut the edge
 [[jobs]]
