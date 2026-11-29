@@ -12,6 +12,9 @@ pub use line::*;
 
 pub const EPSILON: f64 = 0.000000001;
 
+/// KiCad rounds every coordinate to 4 decimals, so ends that should meet can be 1e-4 off on both axes
+pub const JOIN_TOLERANCE: f64 = 0.00015;
+
 
 pub trait CoordExt: Sized {
     fn rotate_ccwise(&self, angle_rad: f64) -> Self;

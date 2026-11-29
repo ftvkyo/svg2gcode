@@ -1,7 +1,7 @@
 use geo::{algorithm::buffer::{BufferStyle, LineCap, LineJoin}, Area, Buffer, Coord, Euclidean, Length, LineString, Polygon, Vector2DOps};
 use log::warn;
 
-use super::{IntoPolygon, EPSILON};
+use super::{IntoPolygon, EPSILON, JOIN_TOLERANCE};
 
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,10 +48,10 @@ impl ThickLineString {
         let b1 = *b.inner.0.first().unwrap();
         let b2 = *b.inner.0.last().unwrap();
 
-        return (a1 - b1).magnitude_squared() < EPSILON
-            || (a1 - b2).magnitude_squared() < EPSILON
-            || (a2 - b1).magnitude_squared() < EPSILON
-            || (a2 - b2).magnitude_squared() < EPSILON;
+        return near(a1, b1)
+            || near(a1, b2)
+            || near(a2, b1)
+            || near(a2, b2);
     }
 
     pub fn join(&mut self, other: Self) {
@@ -64,20 +64,31 @@ impl ThickLineString {
         let b1 = *b.inner.0.first().unwrap();
         let b2 = *b.inner.0.last().unwrap();
 
-        if (a1 - b1).magnitude_squared() < EPSILON {
+        if near(a1, b1) {
             a.inner.0.reverse();
             a.inner.0.extend(b.inner.0.into_iter().skip(1));
-        } else if (a1 - b2).magnitude_squared() < EPSILON {
+        } else if near(a1, b2) {
             a.inner.0.reverse();
             a.inner.0.extend(b.inner.0.into_iter().rev().skip(1));
-        } else if (a2 - b1).magnitude_squared() < EPSILON {
+        } else if near(a2, b1) {
             a.inner.0.extend(b.inner.0.into_iter().skip(1));
-        } else if (a2 - b2).magnitude_squared() < EPSILON {
+        } else if near(a2, b2) {
             a.inner.0.extend(b.inner.0.into_iter().rev().skip(1));
         } else {
             panic!("Tried to merge lines that are not connected");
         }
+
+        let first = a.inner.0[0];
+        let last = a.inner.0.last_mut().unwrap();
+        if near(first, *last) {
+            *last = first;
+        }
     }
+}
+
+
+fn near(a: Coord, b: Coord) -> bool {
+    (a - b).magnitude() < JOIN_TOLERANCE
 }
 
 impl IntoPolygon for ThickLineString {
@@ -155,6 +166,23 @@ fn thick_line_same() {
     assert!(l1.is_same(&l2));
     assert!(!l1.is_same(&l3));
     assert!(!l1.is_same(&l4));
+}
+
+#[test]
+fn thick_line_join_rounded() {
+    // From the Edge.Cuts of josefadamcik/Sofle_Pico
+    let mut l = ThickLineString::new(line_string![(x: 226.8249, y: 42.8749), (x: 225.4887, y: 41.3739)], 0.1);
+    for next in [
+        line_string![(x: 225.4887, y: 41.3739), (x: 180.0, y: 41.3739), (x: 180.0, y: 119.0749)],
+        line_string![(x: 180.0, y: 119.0749), (x: 226.8248, y: 119.0749), (x: 226.8248, y: 42.8750)],
+    ] {
+        let next = ThickLineString::new(next, 0.1);
+        assert!(l.can_join(&next));
+        l.join(next);
+    }
+
+    assert_eq!(l.inner.0.len(), 6);
+    assert!(l.inner.is_closed());
 }
 
 #[test]
