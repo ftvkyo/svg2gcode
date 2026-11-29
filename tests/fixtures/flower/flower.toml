@@ -1,0 +1,46 @@
+name = "flower"
+outdir = "tmp"
+
+[shared]
+resolution = 0.1
+safe_height = 2.5
+
+# Do a round tour to check alignment
+[[jobs]]
+input = "flower-Edge_Cuts.svg"
+job = { kind = "EngraveContours", depth = 0, offset = 0 }
+bit = { shape = "V" }
+feed = 240
+rpm = 8000
+
+# Drill the vias
+[[jobs]]
+input = "flower-B_Cu.svg"
+job = { kind = "DrillCircles", depth = 1.6, radius_min = 0.6, radius_max = 0.7 }
+bit = { shape = "Square", radius = 0.35 }
+feed = 200
+rpm = 8000
+
+# Engrave the copper traces on the back
+[[jobs]]
+input = "flower-B_Cu.svg"
+job = { kind = "EngraveContours", depth = 0.1, offset = 0.2 }
+bit = { shape = "V" }
+feed = 240
+rpm = 12000
+
+# Engrave the copper traces and text on the front
+[[jobs]]
+input = "flower-F_Cu.svg"
+job = { kind = "EngraveContours", depth = 0.1, offset = 0.2 }
+bit = { shape = "V" }
+feed = 240
+rpm = 12000
+
+# Cut the edge
+[[jobs]]
+input = "flower-Edge_Cuts.svg"
+job = { kind = "CutContours", depth = 1.6, depth_per_pass = 0.4 }
+bit = { shape = "Square", radius = 1.5 }
+feed = 200
+rpm = 8000
