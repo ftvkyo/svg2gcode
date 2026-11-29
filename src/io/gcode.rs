@@ -1,6 +1,6 @@
 use geo::{Coord, LineString, Vector2DOps};
 
-use crate::{config::SharedFabConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole}, io::gcode_generator::GCodeGenerator};
+use crate::{config::SharedFabConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
 fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> usize {
@@ -98,7 +98,7 @@ fn make_gcode_boring(config: &SharedFabConfig, data: &FabHoleData, depth_per_tur
 
         let helix = hole.center + offset;
 
-        let turns = (data.depth / depth_per_turn) as usize;
+        let turns = (data.depth / depth_per_turn - EPSILON).ceil().max(1.0) as usize;
 
         gcode.rapid(helix.x, helix.y);
         gcode.engage();
@@ -127,5 +127,23 @@ pub fn make_gcode(config: &SharedFabConfig, fd: &FabData) -> String {
             depth_per_turn,
             bit_radius,
         } => make_gcode_boring(config, data, *depth_per_turn, *bit_radius, feed, rpm),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bore(depth: f64) -> String {
+        let config = SharedFabConfig { resolution: 0.1, safe_height: 2.0 };
+        let data = FabHoleData::new(vec![Hole::new(Coord { x: 0.0, y: 0.0 }, 1.5)], depth);
+        make_gcode_boring(&config, &data, 0.25, 1.1, 100.0, 10000.0)
+    }
+
+    #[test]
+    fn boring_turns() {
+        assert!(bore(1.2).contains(" P5"));
+        assert!(bore(0.2).contains(" P1"));
     }
 }
