@@ -59,6 +59,48 @@ fn split_at_tabs(ring: &[Coord], tabs: &Tabs, now: Coord) -> Option<Vec<(Coord, 
 }
 
 
+/// Mills every contour of `data`, nearest first from `now`, which ends where the tool is.
+fn mill_contours(gcode: &mut GCodeGenerator, data: &FabContourData, now: &mut Coord) {
+    let mut contours: Vec<_> = data.contours.iter().collect();
+    while !contours.is_empty() {
+        let (ci, vi) = find_next_contour(&contours, *now);
+        let contour = contours.remove(ci);
+
+        assert!(contour.is_closed());
+
+        let len = contour.0.len();
+        let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).copied().collect();
+
+        // Outside contours run clockwise
+        let tabs = data.tabs.filter(|_| contour.is_cw());
+        let ring = tabs.and_then(|tabs| split_at_tabs(&ring, &tabs, *now))
+            .unwrap_or_else(|| ring.iter().map(|&p| (p, false)).collect());
+
+        *now = ring[0].0;
+
+        gcode.rapid(now.x, now.y);
+        gcode.engage();
+
+        for &depth in &data.depths {
+            gcode.move_z(-depth);
+
+            let tab_top = tabs.filter(|t| depth > t.depth + EPSILON).map(|t| -t.depth);
+            let mut lifted = false;
+
+            for &(p, in_tab) in &ring[1..] {
+                if let Some(z) = tab_top && in_tab != lifted {
+                    gcode.move_z(if in_tab { z } else { -depth });
+                    lifted = in_tab;
+                }
+                gcode.move_xy(p.x, p.y);
+            }
+        }
+
+        gcode.disengage();
+    }
+}
+
+
 fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds: Speeds) -> String {
     let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
 
@@ -66,43 +108,7 @@ fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds:
 
     let mut now = Coord { x: 0.0, y: 0.0 };
     for data in rings {
-        let mut contours: Vec<_> = data.contours.iter().collect();
-        while !contours.is_empty() {
-            let (ci, vi) = find_next_contour(&contours, now);
-            let contour = contours.remove(ci);
-
-            assert!(contour.is_closed());
-
-            let len = contour.0.len();
-            let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).copied().collect();
-
-            // Outside contours run clockwise
-            let tabs = data.tabs.filter(|_| contour.is_cw());
-            let ring = tabs.and_then(|tabs| split_at_tabs(&ring, &tabs, now))
-                .unwrap_or_else(|| ring.iter().map(|&p| (p, false)).collect());
-
-            now = ring[0].0;
-
-            gcode.rapid(now.x, now.y);
-            gcode.engage();
-
-            for &depth in &data.depths {
-                gcode.move_z(-depth);
-
-                let tab_top = tabs.filter(|t| depth > t.depth + EPSILON).map(|t| -t.depth);
-                let mut lifted = false;
-
-                for &(p, in_tab) in &ring[1..] {
-                    if let Some(z) = tab_top && in_tab != lifted {
-                        gcode.move_z(if in_tab { z } else { -depth });
-                        lifted = in_tab;
-                    }
-                    gcode.move_xy(p.x, p.y);
-                }
-            }
-
-            gcode.disengage();
-        }
+        mill_contours(&mut gcode, data, &mut now);
     }
 
     gcode.spindle_stop();
@@ -144,7 +150,7 @@ fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, speeds: Speed
 }
 
 
-fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn: f64, bit_radius: f64, speeds: Speeds) -> String {
+fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, slots: &FabContourData, depth_per_turn: f64, bit_radius: f64, speeds: Speeds) -> String {
     let mut holes: Vec<_> = data.holes.iter().collect();
 
     let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
@@ -172,6 +178,8 @@ fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn:
         gcode.disengage();
     }
 
+    mill_contours(&mut gcode, slots, &mut now);
+
     gcode.spindle_stop();
 
     gcode.into_string()
@@ -188,9 +196,10 @@ pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
 
         FabOperation::Boring {
             data,
+            slots,
             depth_per_turn,
             bit_radius,
-        } => make_gcode_boring(config, data, *depth_per_turn, *bit_radius, speeds),
+        } => make_gcode_boring(config, data, slots, *depth_per_turn, *bit_radius, speeds),
     }
 }
 
@@ -204,7 +213,8 @@ mod tests {
 
     fn bore(depth: f64) -> String {
         let data = FabHoleData::new(vec![Hole::new(Coord { x: 0.0, y: 0.0 }, 1.5)], depth);
-        make_gcode_boring(&CONFIG, &data, 0.25, 1.1, SPEEDS)
+        let slots = FabContourData { contours: vec![], depths: vec![], tabs: None };
+        make_gcode_boring(&CONFIG, &data, &slots, 0.25, 1.1, SPEEDS)
     }
 
     #[test]

@@ -100,7 +100,8 @@ pub fn make_svg(fds: &Vec<FabData>) -> Document {
             FabOperation::Engrave(rings) => make_svg_paths(rings.iter().flat_map(|r| &r.contours), "none", "#4774AAFF", &mut view_box),
             FabOperation::Cut(FabContourData { contours, .. }) => make_svg_paths(contours, "#4774AA22", "red", &mut view_box),
             FabOperation::Drilling(FabHoleData { holes, .. }) => make_svg_holes(holes, "#329544FF", &mut view_box),
-            FabOperation::Boring { data: FabHoleData { holes, .. }, .. } => make_svg_holes(holes, "#893566FF", &mut view_box),
+            FabOperation::Boring { data: FabHoleData { holes, .. }, slots, .. } => make_svg_holes(holes, "#893566FF", &mut view_box)
+                .add(make_svg_paths(&slots.contours, "none", "#893566FF", &mut view_box)),
         };
 
         machine = machine.add(g);

@@ -1,6 +1,6 @@
 use anyhow::{bail, ensure, Result};
-use geo::{algorithm::{buffer::{BufferStyle, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
-use log::debug;
+use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
+use log::{debug, warn};
 
 use crate::{config::{JobKind, MachineConfig, ToolConfig}, io::Input, shape::EPSILON};
 
@@ -28,6 +28,24 @@ pub struct Slot {
 }
 
 impl Slot {
+    /// The path of a tool of `bit_radius` around the inside of the slot, counter-clockwise to climb.
+    pub fn contour(&self, bit_radius: f64, resolution: f64) -> LineString {
+        let inset = self.radius - bit_radius;
+        if inset < EPSILON {
+            return LineString::from(vec![self.start, self.end, self.start]);
+        }
+
+        let style = BufferStyle::new(inset)
+            .line_join(LineJoin::Round(resolution / inset))
+            .line_cap(LineCap::Round(resolution / inset));
+        let stadium = geo::Line::new(self.start, self.end).buffer_with_style(style);
+
+        stadium.orient(Direction::Default).0.into_iter()
+            .map(|p| p.exterior().clone())
+            .next()
+            .unwrap_or_else(|| LineString::from(vec![self.start, self.end, self.start]))
+    }
+
     /// Centres of plunges from `start` to `end`, at most `spacing` apart.
     pub fn plunges(&self, spacing: f64) -> impl Iterator<Item = Coord> {
         let (start, end) = (self.start, self.end);
@@ -148,6 +166,8 @@ pub enum FabOperation {
     Drilling(FabHoleData),
     Boring {
         data: FabHoleData,
+        /// Slots, milled around their inside.
+        slots: FabContourData,
         depth_per_turn: f64,
         bit_radius: f64,
     }
@@ -164,13 +184,9 @@ impl FabOperation {
     }
 
     pub fn cut(polygons: MultiPolygon, depth: f64, depth_per_pass: f64, bit_radius: f64, tabs: Option<Tabs>, resolution: f64) -> Self {
-        let passes = (depth / depth_per_pass - EPSILON).ceil().max(1.0) as usize;
+        let depths = steps(depth, depth_per_pass);
 
-        debug!("Cutting in {passes} passes: depth {depth}, depth_per_pass: {depth_per_pass}");
-
-        let depths: Vec<_> = (1..=passes)
-            .map(|pass| (depth_per_pass * pass as f64).min(depth))
-            .collect();
+        debug!("Cutting in {} passes: depth {depth}, depth_per_pass: {depth_per_pass}", depths.len());
 
         Self::Cut(FabContourData { tabs, ..FabContourData::new(polygons, depths, bit_radius, resolution) })
     }
@@ -202,13 +218,20 @@ impl FabOperation {
         Self::Drilling(FabHoleData::new(holes, depth))
     }
 
-    pub fn bore(holes: Vec<Hole>, depth: f64, depth_per_turn: f64, bit_radius: f64) -> Self {
+    pub fn bore(holes: Vec<Hole>, slots: FabContourData, depth: f64, depth_per_turn: f64, bit_radius: f64) -> Self {
         Self::Boring {
             data: FabHoleData::new(holes, depth),
+            slots,
             bit_radius,
             depth_per_turn,
         }
     }
+}
+
+/// Depths of passes down to `depth`, at most `step` apart.
+fn steps(depth: f64, step: f64) -> Vec<f64> {
+    let passes = (depth / step - EPSILON).ceil().max(1.0) as usize;
+    (1..=passes).map(|pass| (step * pass as f64).min(depth)).collect()
 }
 
 /// Offsets of the tool's centre for isolation rings that overlap by half the cut until they clear `width`.
@@ -287,11 +310,15 @@ impl FabData {
                 let radius = tool.shape.radius(depth);
 
                 let drills = input.drills();
+                let slots: Vec<_> = drills.slots.iter().filter(|s| hole_filter(s.radius, diameter_min, diameter_max)).collect();
+
+                let wide = slots.iter().filter(|s| s.radius > radius + 0.05).count();
+                if wide > 0 {
+                    warn!("{wide} slots are wider than the drill, consider boring them");
+                }
 
                 // A slot is a row of plunges half the tool's diameter apart, so a drill bit is only loaded axially
-                let plunges = drills.slots.iter()
-                    .filter(|s| hole_filter(s.radius, diameter_min, diameter_max))
-                    .flat_map(|s| s.plunges(radius));
+                let plunges = slots.into_iter().flat_map(|s| s.plunges(radius));
 
                 let holes = drills.holes.into_iter()
                     .filter(|h| hole_filter(h.radius, diameter_min, diameter_max))
@@ -309,9 +336,6 @@ impl FabData {
 
                 let drills = input.drills();
 
-                let slots = drills.slots.iter().filter(|s| hole_filter(s.radius, diameter_min, diameter_max)).count();
-                ensure!(slots == 0, "{slots} slots can not be bored, consider drilling them");
-
                 let holes: Vec<_> = drills.holes.into_iter()
                     .filter(|h| hole_filter(h.radius, diameter_min, diameter_max))
                     .collect();
@@ -322,7 +346,23 @@ impl FabData {
                     ensure!(bit_radius * 2.0 >= hole_radius - EPSILON, "The hole (r={hole_radius}) is too big for boring with the bit (r={bit_radius}), consider reducing diameter_max");
                 }
 
-                FabOperation::bore(holes, depth, step, bit_radius)
+                let slots: Vec<_> = drills.slots.iter()
+                    .filter(|s| hole_filter(s.radius, diameter_min, diameter_max))
+                    .collect();
+
+                for slot in &slots {
+                    let slot_radius = slot.radius;
+                    ensure!(bit_radius <= slot_radius + EPSILON, "The slot (r={slot_radius}) is narrower than the bit (r={bit_radius}), consider increasing diameter_min");
+                    ensure!(bit_radius * 2.0 >= slot_radius - EPSILON, "The slot (r={slot_radius}) is too wide for the bit (r={bit_radius}), consider reducing diameter_max");
+                }
+
+                let slots = FabContourData {
+                    contours: slots.iter().map(|s| s.contour(bit_radius, config.resolution)).collect(),
+                    depths: steps(depth, step),
+                    tabs: None,
+                };
+
+                FabOperation::bore(holes, slots, depth, step, bit_radius)
             },
         };
 
@@ -350,7 +390,11 @@ impl FabData {
         match &mut self.operation {
             FabOperation::Engrave(rings) => rings.iter_mut().for_each(contours),
             FabOperation::Cut(data) => contours(data),
-            FabOperation::Drilling(data) | FabOperation::Boring { data, .. } => holes(data),
+            FabOperation::Drilling(data) => holes(data),
+            FabOperation::Boring { data, slots, .. } => {
+                holes(data);
+                contours(slots);
+            },
         }
     }
 }
@@ -358,7 +402,7 @@ impl FabData {
 
 #[cfg(test)]
 mod tests {
-    use geo::{polygon, Winding};
+    use geo::{polygon, BoundingRect, Winding};
 
     use super::*;
 
@@ -374,6 +418,21 @@ mod tests {
         assert_eq!(cut_depths(1.0, 0.25), vec![0.25, 0.5, 0.75, 1.0]);
         assert_eq!(cut_depths(1.2, 0.25), vec![0.25, 0.5, 0.75, 1.0, 1.2]);
         assert_eq!(cut_depths(0.2, 0.25), vec![0.2]);
+    }
+
+    #[test]
+    fn slot_contour() {
+        let slot = Slot { start: Coord { x: 0.0, y: 0.0 }, end: Coord { x: 2.0, y: 0.0 }, radius: 0.8 };
+
+        // Inset by the bit, so the path reaches 0.3 beyond the ends and to the sides
+        let contour = slot.contour(0.5, 0.01);
+        assert!(contour.is_ccw());
+        let rect = contour.bounding_rect().unwrap();
+        assert!((rect.min().x + 0.3).abs() < 0.01 && (rect.max().x - 2.3).abs() < 0.01);
+        assert!((rect.max().y - 0.3).abs() < 0.01);
+
+        // As wide as the bit: there and back along the centreline
+        assert_eq!(slot.contour(0.8, 0.01).0, [slot.start, slot.end, slot.start]);
     }
 
     #[test]
