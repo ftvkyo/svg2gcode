@@ -9,17 +9,20 @@ use crate::{fab::Hole, shape::{flatten_arc, Circle, IntoPolygon, ThickLineString
 
 pub struct SvgContext {
     stroke_width: Vec<Option<f64>>,
+    transformed: Vec<bool>,
 }
 
 impl SvgContext {
     pub fn new() -> Self {
         Self {
             stroke_width: vec![],
+            transformed: vec![],
         }
     }
 
     pub fn group_push(&mut self, attrs: &HashMap<String, svg::node::Value>) -> Result<()> {
         let mut stroke_width: Option<f64> = None;
+        let mut transformed = false;
 
         for (attr, val) in attrs {
             match attr.as_str() {
@@ -39,7 +42,7 @@ impl SvgContext {
                     }
                 },
                 "transform" => {
-                    ensure!(*val == "translate(0 0) scale(1 1)", "only no-op transform is supported");
+                    transformed = *val != "translate(0 0) scale(1 1)";
                 },
                 attr => {
                     bail!("Attribute {attr} (value {val}) is not supported");
@@ -48,13 +51,19 @@ impl SvgContext {
         }
 
         self.stroke_width.push(stroke_width);
+        self.transformed.push(transformed);
 
         Ok(())
     }
 
     pub fn group_pop(&mut self) -> Result<()> {
         assert!(self.stroke_width.pop().is_some());
+        assert!(self.transformed.pop().is_some());
         Ok(())
+    }
+
+    pub fn is_transformed(&self) -> bool {
+        self.transformed.iter().any(|x| *x)
     }
 
     pub fn get_stroke_width(&self) -> Result<f64> {
@@ -304,6 +313,8 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
             /* Handle paths */
 
             Event::Tag(tag::Path, tag::Type::Empty, ref attrs) => {
+                ensure!(!ctx.is_transformed(), "transformed geometry is not supported");
+
                 let data = attrs.get("d").context("No 'd' on a path")?;
                 let data = path::Data::parse(data)?;
 
@@ -315,6 +326,8 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
             /* Handle circles */
 
             Event::Tag(tag::Circle, tag::Type::Empty, attrs) => {
+                ensure!(!ctx.is_transformed(), "transformed geometry is not supported");
+
                 let cx: f64 = attrs.get("cx").context("No 'cx' on circle")?.parse()?;
                 let cy: f64 = attrs.get("cy").context("No 'cy' on circle")?.parse()?;
                 let r: f64 = attrs.get("r").context("No 'r' on circle")?.parse()?;
@@ -348,6 +361,20 @@ mod tests {
     fn parser_error() {
         let parser = svg::read(r#"<svg><path d="M0 0 L1 0 L1 1 Z"#).unwrap();
         assert!(process_svg(parser, 0.1).is_err());
+    }
+
+    #[test]
+    fn transformed_group() {
+        let text = r#"<svg><g style="stroke-width:0.3"><g transform="rotate(-325 56.5 59.7)"><text>I</text></g>
+            <path d="M56 58.7 L57 60.7"/></g></svg>"#;
+        let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
+        assert_eq!(shapes.lines.len(), 1);
+
+        let path = r#"<svg><g transform="rotate(90)"><path d="M0 0 L1 0"/></g></svg>"#;
+        assert!(process_svg(svg::read(path).unwrap(), 0.1).is_err());
+
+        let circle = r#"<svg><g transform="scale(-1 1)"><g><circle cx="0" cy="0" r="1"/></g></g></svg>"#;
+        assert!(process_svg(svg::read(circle).unwrap(), 0.1).is_err());
     }
 
     #[test]
