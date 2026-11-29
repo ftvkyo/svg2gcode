@@ -51,7 +51,7 @@ impl FabContourData {
                 p_leader = p_leader.union(&p);
             }
 
-            p_leader = p_leader.simplify(&(resolution / 5.0));
+            p_leader = p_leader.simplify(resolution / 5.0);
 
             polygons_united.extend(p_leader.into_iter());
         }

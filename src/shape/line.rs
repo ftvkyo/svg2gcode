@@ -16,7 +16,7 @@ impl ThickLineString {
     pub fn new(line: LineString, thickness: f64) -> Self {
         assert!(line.0.len() >= 2);
         assert!(thickness > 0.0);
-        assert!(line.length::<Euclidean>() > 0.0);
+        assert!(Euclidean.length(&line) > 0.0);
 
         Self {
             inner: line,
