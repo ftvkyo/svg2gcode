@@ -169,6 +169,9 @@ fn check_board(board: &str) -> Result<()> {
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(board);
     let outdir = Path::new(OUTDIR).join(format!("fixture-{board}"));
+    if outdir.exists() {
+        std::fs::remove_dir_all(&outdir)?;
+    }
     ensure_dir(&outdir)?;
 
     let config_path = dir.join(format!("{board}.svg2gcode.toml"));
