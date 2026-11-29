@@ -221,6 +221,11 @@ fn flower() -> Result<()> {
 }
 
 #[test]
+fn gingerbread() -> Result<()> {
+    check_board("gingerbread")
+}
+
+#[test]
 fn summary_diff() {
     assert!(diff("rapid 1.000\n", "rapid 1.001\n", 0.002).is_empty());
     assert_eq!(diff("rapid 1.000\n", "rapid 1.003\n", 0.002).len(), 1);
