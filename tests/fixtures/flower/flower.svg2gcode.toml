@@ -1,0 +1,69 @@
+name = "flower"
+outdir = "tmp"
+
+[machine]
+resolution = 0.1
+safe_height = 2.5
+
+[tools.v]
+shape = "v"
+feed = 240
+rpm = 12000
+
+[tools.d07]
+shape = "drill"
+diameter = 0.7
+feed = 200
+rpm = 8000
+
+[tools.e30]
+shape = "square"
+diameter = 3.0
+feed = 200
+rpm = 8000
+
+# Do a round tour to check alignment
+[[jobs]]
+name = "tour"
+input = "flower-Edge_Cuts.svg"
+tool = "v"
+kind = "isolate"
+depth = 0
+offset = 0
+
+# Drill the vias
+[[jobs]]
+name = "drill-vias"
+input = "flower-B_Cu.svg"
+tool = "d07"
+kind = "drill"
+depth = 1.6
+diameter_min = 1.2
+diameter_max = 1.4
+
+# Engrave the copper traces on the back
+[[jobs]]
+name = "copper-bottom"
+input = "flower-B_Cu.svg"
+tool = "v"
+kind = "isolate"
+depth = 0.1
+offset = 0.2
+
+# Engrave the copper traces and text on the front
+[[jobs]]
+name = "copper-top"
+input = "flower-F_Cu.svg"
+tool = "v"
+kind = "isolate"
+depth = 0.1
+offset = 0.2
+
+# Cut the edge
+[[jobs]]
+name = "edge"
+input = "flower-Edge_Cuts.svg"
+tool = "e30"
+kind = "cut"
+depth = 1.6
+step = 0.4

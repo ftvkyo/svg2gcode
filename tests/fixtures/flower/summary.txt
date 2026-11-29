@@ -1,19 +1,19 @@
-00 flower-Edge_Cuts.svg EngraveContours { depth: 0.0, offset: 0.0 } V
-  feed 240 rpm 8000
+tour flower-Edge_Cuts.svg v Isolate { depth: 0.0, offset: 0.0 }
+  feed 240 rpm 12000
   rapid 57.727
   plunges 2
   depths none
   cut 492.383
   passes cw 1 ccw 1
   area cw 657.970 ccw 633.584
-01 flower-B_Cu.svg DrillCircles { depth: 1.6, radius_min: Some(0.6), radius_max: Some(0.7) } Square { radius: 0.35 }
+drill-vias flower-B_Cu.svg d07 Drill { depth: 1.6, diameter_min: Some(1.2), diameter_max: Some(1.4) }
   feed 200 rpm 8000
   rapid 101.140
   plunges 2
   depths 1.600
   drill 60.350 72.898
   drill 66.853 72.898
-02 flower-B_Cu.svg EngraveContours { depth: 0.1, offset: 0.2 } V
+copper-bottom flower-B_Cu.svg v Isolate { depth: 0.1, offset: 0.2 }
   feed 240 rpm 12000
   rapid 69.948
   plunges 1
@@ -21,7 +21,7 @@
   cut 177.502
   passes cw 1 ccw 0
   area cw 78.240 ccw 0.000
-03 flower-F_Cu.svg EngraveContours { depth: 0.1, offset: 0.2 } V
+copper-top flower-F_Cu.svg v Isolate { depth: 0.1, offset: 0.2 }
   feed 240 rpm 12000
   rapid 129.117
   plunges 14
@@ -29,7 +29,7 @@
   cut 161.767
   passes cw 7 ccw 7
   area cw 120.974 ccw 0.100
-04 flower-Edge_Cuts.svg CutContours { depth: 1.6, depth_per_pass: 0.4 } Square { radius: 1.5 }
+edge flower-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4 }
   feed 200 rpm 8000
   rapid 56.177
   plunges 1

@@ -170,23 +170,23 @@ fn check_board(board: &str) -> Result<()> {
     let outdir = Path::new(OUTDIR).join(format!("fixture-{board}"));
     ensure_dir(&outdir)?;
 
-    let config_path = dir.join(format!("{board}.toml"));
+    let config_path = dir.join(format!("{board}.svg2gcode.toml"));
     let config = FabConfig::from_file(&config_path)?.relative_to(&dir);
 
     let mut summary = String::new();
     let mut fds = vec![];
 
-    for (i, job) in config.jobs.into_iter().enumerate() {
+    for job in &config.jobs {
         let input = job.input.file_name().unwrap().to_string_lossy().into_owned();
-        writeln!(summary, "{i:02} {input} {:?} {:?}", job.job, job.bit)?;
+        writeln!(summary, "{} {input} {} {:?}", job.name, job.tool, job.kind)?;
 
         let mut content = String::new();
         let parser = svg::open(&job.input, &mut content)?;
-        let primitives = process_svg(parser, config.shared.resolution)?;
-        let fd = FabData::new(&config.shared, job, primitives)?;
+        let primitives = process_svg(parser, config.machine.resolution)?;
+        let fd = FabData::new(&config.machine, &job.kind, &config.tools[&job.tool], primitives)?;
 
-        let gcode = make_gcode(&config.shared, &fd);
-        std::fs::write(outdir.join(format!("{board}-{i:02}.ngc")), &gcode)?;
+        let gcode = make_gcode(&config.machine, &fd);
+        std::fs::write(outdir.join(format!("{board}-{}.ngc", job.name)), &gcode)?;
         GCodeSummary::new(&gcode)?.write(&mut summary);
 
         fds.push(fd);

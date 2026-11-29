@@ -37,22 +37,24 @@ fn run(args: Args) -> Result<()> {
 
     let mut fds: Vec<FabData> = Vec::with_capacity(config.jobs.len());
 
-    for (i, job) in config.jobs.into_iter().enumerate() {
+    for job in &config.jobs {
+        let job_name = &job.name;
+
         let mut content = String::new();
         let parser = svg::open(&job.input, &mut content)?;
-        let primitives = process_svg(parser, config.shared.resolution)?;
+        let primitives = process_svg(parser, config.machine.resolution)?;
 
-        info!("Job {i:02} - processed the SVG");
+        info!("Job {job_name} - processed the SVG");
 
-        let fd = FabData::new(&config.shared, job, primitives)?;
+        let fd = FabData::new(&config.machine, &job.kind, &config.tools[&job.tool], primitives)?;
 
-        info!("Job {i:02} - generated the fabdata");
+        info!("Job {job_name} - generated the fabdata");
 
-        let output_path = config.outdir.join(format!("{name}-{i:02}.ngc"));
-        let ngc = make_gcode(&config.shared, &fd);
+        let output_path = config.outdir.join(format!("{name}-{job_name}.ngc"));
+        let ngc = make_gcode(&config.machine, &fd);
         std::fs::write(output_path, ngc)?;
 
-        info!("Job {i:02} - produced the G-Code");
+        info!("Job {job_name} - produced the G-Code");
 
         fds.push(fd);
     }

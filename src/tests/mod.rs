@@ -9,7 +9,7 @@ use anyhow::{ensure, Result};
 use geo::Coord;
 use svg::node::element;
 
-use crate::{config::{BitShape, JobConfig, JobKind, SharedFabConfig}, fab::FabData, io::{svg_input::process_svg, svg_output::make_svg}};
+use crate::{config::{JobKind, MachineConfig, ToolConfig, ToolShape}, fab::FabData, io::{svg_input::process_svg, svg_output::make_svg}};
 
 pub const OUTDIR: &'_ str = "tmp/test-output/";
 
@@ -49,23 +49,24 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
 
     let primitives = process_svg(parser, resolution)?;
 
-    let fab_config = SharedFabConfig {
+    let machine = MachineConfig {
         resolution,
         safe_height: 0.0,
     };
 
-    let job_config = JobConfig {
-        job: JobKind::EngraveContours {
-            depth: 0.0,
-            offset: offset.unwrap_or(0.0),
-        },
-        input,
-        bit: BitShape::V,
+    let job = JobKind::Isolate {
+        depth: 0.0,
+        offset: offset.unwrap_or(0.0),
+    };
+
+    let tool = ToolConfig {
+        shape: ToolShape::V,
+        diameter: None,
         feed: 0.0,
         rpm: 0.0,
     };
 
-    let fd = FabData::new(&fab_config, job_config, primitives)?;
+    let fd = FabData::new(&machine, &job, &tool, primitives)?;
 
     let doc = make_svg(&vec![fd]);
     svg::save(output, &doc)?;

@@ -1,12 +1,12 @@
-00 twomes-Edge_Cuts.svg EngraveContours { depth: 0.0, offset: 0.0 } V
-  feed 240 rpm 8000
+tour twomes-Edge_Cuts.svg v Isolate { depth: 0.0, offset: 0.0 }
+  feed 240 rpm 12000
   rapid 149.055
   plunges 2
   depths none
   cut 262.567
   passes cw 1 ccw 1
   area cw 1081.287 ccw 1067.505
-01 twomes-Holes.svg DrillCircles { depth: 1.6, radius_min: None, radius_max: Some(1.0) } Square { radius: 0.45 }
+drill twomes-Holes.svg d09 Drill { depth: 1.6, diameter_min: None, diameter_max: Some(2.0) }
   feed 200 rpm 8000
   rapid 229.515
   plunges 22
@@ -33,7 +33,7 @@
   drill 150.350 98.489
   drill 150.992 109.728
   drill 152.792 109.728
-02 twomes-B_Cu.svg EngraveContours { depth: 0.1, offset: 0.2 } V
+copper-bottom twomes-B_Cu.svg v Isolate { depth: 0.1, offset: 0.2 }
   feed 240 rpm 12000
   rapid 206.521
   plunges 12
@@ -41,7 +41,7 @@
   cut 234.496
   passes cw 11 ccw 1
   area cw 820.575 ccw 0.119
-03 twomes-F_Cu.svg EngraveContours { depth: 0.1, offset: 0.2 } V
+copper-top twomes-F_Cu.svg v Isolate { depth: 0.1, offset: 0.2 }
   feed 240 rpm 12000
   rapid 325.244
   plunges 48
@@ -49,7 +49,7 @@
   cut 712.932
   passes cw 21 ccw 27
   area cw 563.055 ccw 33.625
-04 twomes-Edge_Cuts.svg CutContours { depth: 1.6, depth_per_pass: 0.4 } Square { radius: 1.5 }
+edge twomes-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4 }
   feed 200 rpm 8000
   rapid 147.464
   plunges 1

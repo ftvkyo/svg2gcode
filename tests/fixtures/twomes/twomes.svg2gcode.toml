@@ -1,0 +1,68 @@
+name = "twomes"
+outdir = "tmp"
+
+[machine]
+resolution = 0.1
+safe_height = 2.5
+
+[tools.v]
+shape = "v"
+feed = 240
+rpm = 12000
+
+[tools.d09]
+shape = "drill"
+diameter = 0.9
+feed = 200
+rpm = 8000
+
+[tools.e30]
+shape = "square"
+diameter = 3.0
+feed = 200
+rpm = 8000
+
+# Do a round tour to check alignment
+[[jobs]]
+name = "tour"
+input = "twomes-Edge_Cuts.svg"
+tool = "v"
+kind = "isolate"
+depth = 0
+offset = 0
+
+# Drill holes
+[[jobs]]
+name = "drill"
+input = "twomes-Holes.svg"
+tool = "d09"
+kind = "drill"
+depth = 1.6
+diameter_max = 2.0
+
+# Engrave the copper traces on the back
+[[jobs]]
+name = "copper-bottom"
+input = "twomes-B_Cu.svg"
+tool = "v"
+kind = "isolate"
+depth = 0.1
+offset = 0.2
+
+# Engrave the copper traces on the front
+[[jobs]]
+name = "copper-top"
+input = "twomes-F_Cu.svg"
+tool = "v"
+kind = "isolate"
+depth = 0.1
+offset = 0.2
+
+# Cut the edge
+[[jobs]]
+name = "edge"
+input = "twomes-Edge_Cuts.svg"
+tool = "e30"
+kind = "cut"
+depth = 1.6
+step = 0.4

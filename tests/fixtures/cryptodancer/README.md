@@ -1,6 +1,6 @@
 # cryptodancer
 
-Board from [ftvkyo/cryptodancer](https://github.com/ftvkyo/cryptodancer), copied unmodified from its `fab/`.
+Board from [ftvkyo/cryptodancer](https://github.com/ftvkyo/cryptodancer), with the SVGs copied unmodified from its `fab/`.
 
 ## Provenance
 
@@ -13,7 +13,9 @@ Board from [ftvkyo/cryptodancer](https://github.com/ftvkyo/cryptodancer), copied
 | `cryptodancer-Edge_Cuts.svg` | `3c8a423` | 2025-03-17 |
 | `cryptodancer-Holes.svg` | `3c8a423` | 2025-03-17 |
 | `cryptodancer-User_1.svg` | `33cc329` | 2025-03-22 |
-| `cryptodancer.toml` | `4aeb3e5` | -- |
+| `cryptodancer.svg2gcode.toml` | `4aeb3e5` | -- |
+
+The config is `fab/cryptodancer.toml` converted to the current format; both V-bit jobs now share one tool at 12000 rpm.
 
 - `Holes` is Edge.Cuts with drill marks, each hole drawn twice (black and white)
 - `User_1` holds unfilled circles marking the encoder legs

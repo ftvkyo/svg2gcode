@@ -1,6 +1,6 @@
 use geo::{Coord, LineString, Vector2DOps};
 
-use crate::{config::SharedFabConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
+use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
 fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) {
@@ -13,7 +13,7 @@ fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) 
 }
 
 
-fn make_gcode_contours(config: &SharedFabConfig, data: &FabContourData, feed: f64, rpm: f64) -> String {
+fn make_gcode_contours(config: &MachineConfig, data: &FabContourData, feed: f64, rpm: f64) -> String {
     let mut contours: Vec<_> = data.contours.iter().collect();
 
     let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
@@ -60,7 +60,7 @@ fn find_next_hole(holes: &Vec<&Hole>, now: Coord) -> usize {
 }
 
 
-fn make_gcode_drilling(config: &SharedFabConfig, data: &FabHoleData, feed: f64, rpm: f64) -> String {
+fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, feed: f64, rpm: f64) -> String {
     let mut holes: Vec<_> = data.holes.iter().collect();
 
     let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
@@ -84,7 +84,7 @@ fn make_gcode_drilling(config: &SharedFabConfig, data: &FabHoleData, feed: f64, 
 }
 
 
-fn make_gcode_boring(config: &SharedFabConfig, data: &FabHoleData, depth_per_turn: f64, bit_radius: f64, feed: f64, rpm: f64) -> String {
+fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn: f64, bit_radius: f64, feed: f64, rpm: f64) -> String {
     let mut holes: Vec<_> = data.holes.iter().collect();
 
     let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
@@ -118,7 +118,7 @@ fn make_gcode_boring(config: &SharedFabConfig, data: &FabHoleData, depth_per_tur
 }
 
 
-pub fn make_gcode(config: &SharedFabConfig, fd: &FabData) -> String {
+pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
     let feed = fd.feed;
     let rpm = fd.rpm;
     match &fd.operation {
@@ -140,7 +140,7 @@ pub fn make_gcode(config: &SharedFabConfig, fd: &FabData) -> String {
 mod tests {
     use super::*;
 
-    const CONFIG: SharedFabConfig = SharedFabConfig { resolution: 0.1, safe_height: 2.0 };
+    const CONFIG: MachineConfig = MachineConfig { resolution: 0.1, safe_height: 2.0 };
 
     fn bore(depth: f64) -> String {
         let data = FabHoleData::new(vec![Hole::new(Coord { x: 0.0, y: 0.0 }, 1.5)], depth);

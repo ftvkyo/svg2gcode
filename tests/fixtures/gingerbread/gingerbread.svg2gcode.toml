@@ -1,0 +1,61 @@
+name = "gingerbread"
+outdir = "tmp"
+
+[machine]
+resolution = 0.1
+safe_height = 2.5
+
+[tools.v]
+shape = "v"
+feed = 240
+rpm = 12000
+
+[tools.e32]
+shape = "square"
+diameter = 3.2
+feed = 120
+rpm = 8000
+
+[tools.e30]
+shape = "square"
+diameter = 3.0
+feed = 200
+rpm = 8000
+
+# Do a round tour to check alignment
+[[jobs]]
+name = "tour"
+input = "gingerbread-Edge_Cuts.svg"
+tool = "v"
+kind = "isolate"
+depth = 0
+offset = 0
+
+# Bore the mounting hole
+[[jobs]]
+name = "bore-mounting"
+input = "gingerbread-Holes.svg"
+tool = "e32"
+kind = "bore"
+depth = 1.6
+step = 0.25
+diameter_min = 6.0
+diameter_max = 6.2
+
+# Engrave the copper art on the front
+[[jobs]]
+name = "copper-top"
+input = "gingerbread-F_Cu.svg"
+tool = "v"
+kind = "isolate"
+depth = 0.1
+offset = 0.2
+
+# Cut the edge
+[[jobs]]
+name = "edge"
+input = "gingerbread-Edge_Cuts.svg"
+tool = "e30"
+kind = "cut"
+depth = 1.6
+step = 0.4

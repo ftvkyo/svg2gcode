@@ -1,8 +1,8 @@
-use anyhow::{bail, ensure, Result};
+use anyhow::{anyhow, ensure, Result};
 use geo::{algorithm::{buffer::{BufferStyle, LineJoin}, orient::Direction}, unary_union, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
 use log::debug;
 
-use crate::{config::{JobConfig, SharedFabConfig}, io::svg_input::SvgPrimitives, shape::EPSILON};
+use crate::{config::{JobKind, MachineConfig, ToolConfig}, io::svg_input::SvgPrimitives, shape::EPSILON};
 
 #[derive(Debug)]
 pub struct Hole {
@@ -128,20 +128,9 @@ impl FabOperation {
     }
 }
 
-fn hole_filter(hole: &Hole, radius_min: Option<f64>, radius_max: Option<f64>) -> bool {
-    if let Some(rmin) = radius_min {
-        if hole.radius < rmin {
-            return false;
-        }
-    }
-
-    if let Some(rmax) = radius_max {
-        if hole.radius > rmax {
-            return false;
-        }
-    }
-
-    return true;
+fn hole_filter(hole: &Hole, diameter_min: Option<f64>, diameter_max: Option<f64>) -> bool {
+    let diameter = hole.radius * 2.0;
+    diameter_min.is_none_or(|min| diameter >= min) && diameter_max.is_none_or(|max| diameter <= max)
 }
 
 #[derive(Debug)]
@@ -152,88 +141,61 @@ pub struct FabData {
 }
 
 impl FabData {
-    pub fn new(config: &SharedFabConfig, job: JobConfig, primitives: SvgPrimitives) -> Result<Self> {
-        use crate::config::{BitShape, JobKind::*};
+    pub fn new(config: &MachineConfig, job: &JobKind, tool: &ToolConfig, primitives: SvgPrimitives) -> Result<Self> {
+        use crate::config::{JobKind::*, ToolShape};
 
-        let JobConfig {
-            feed,
-            rpm,
-            job,
-            bit,
-            ..
-        } = job;
+        let radius = || match (tool.shape, tool.diameter) {
+            (ToolShape::Square | ToolShape::Drill, Some(diameter)) => Ok(diameter / 2.0),
+            _ => Err(anyhow!("A {:?} tool should have a diameter", tool.shape)),
+        };
 
-        match job {
-            EngraveContours { depth, offset } => {
-                ensure!(bit == BitShape::V, "Unsupported bit shape: {:?}", bit);
+        let operation = match *job {
+            Isolate { depth, offset } => {
+                ensure!(tool.shape == ToolShape::V, "Unsupported tool shape for isolating: {:?}", tool.shape);
 
                 let polygons = primitives.polygons(config.resolution);
-                return Ok(FabData {
-                    operation: FabOperation::engrave_with_offset(polygons, depth, offset, config.resolution),
-                    feed,
-                    rpm
-                });
+                FabOperation::engrave_with_offset(polygons, depth, offset, config.resolution)
             },
-            CutContours { depth, depth_per_pass } => {
-                let offset = match bit {
-                    BitShape::Square { radius } => radius,
-                    _ => bail!("Unsupported bit shape: {:?}", bit),
-                };
+            Cut { depth, step } => {
+                ensure!(tool.shape == ToolShape::Square, "Unsupported tool shape for cutting: {:?}", tool.shape);
 
                 let polygons = primitives.outlines(config.resolution);
-                return Ok(FabData {
-                    feed,
-                    rpm,
-                    operation: FabOperation::cut(polygons, depth, depth_per_pass, offset, config.resolution),
-                });
+                FabOperation::cut(polygons, depth, step, radius()?, config.resolution)
             },
-            DrillCircles { depth, radius_min, radius_max } => {
-                let bit_radius = match bit {
-                    BitShape::Square { radius } => radius,
-                    _ => bail!("Unsupported bit shape: {:?}", bit),
-                };
+            Drill { depth, diameter_min, diameter_max } => {
+                ensure!(tool.shape != ToolShape::V, "Unsupported tool shape for drilling: {:?}", tool.shape);
+                let radius = radius()?;
 
-                let holes: Vec<_> = primitives.holes()
-                    .filter(|h| hole_filter(h, radius_min, radius_max))
+                let holes = primitives.holes()
+                    .filter(|h| hole_filter(h, diameter_min, diameter_max))
+                    .map(|hole| Hole { radius, ..hole })
                     .collect();
 
-                let holes = holes
-                    .into_iter()
-                    .map(|hole| Hole {
-                        radius: bit_radius,
-                        ..hole
-                    })
-                    .collect();
-
-                return Ok(FabData {
-                    feed,
-                    rpm,
-                    operation: FabOperation::drill(holes, depth),
-                });
+                FabOperation::drill(holes, depth)
             },
-            BoreCircles { depth, depth_per_turn, radius_min, radius_max } => {
-                let bit_radius = match bit {
-                    BitShape::Square { radius } => radius,
-                    _ => bail!("Unsupported bit shape: {:?}", bit),
-                };
+            Bore { depth, step, diameter_min, diameter_max } => {
+                ensure!(tool.shape == ToolShape::Square, "Unsupported tool shape for boring: {:?}", tool.shape);
+                let bit_radius = radius()?;
 
                 let holes: Vec<_> = primitives.holes()
-                    .filter(|h| hole_filter(h, radius_min, radius_max))
+                    .filter(|h| hole_filter(h, diameter_min, diameter_max))
                     .collect();
 
                 for hole in &holes {
                     let hole_radius = hole.radius;
-                    ensure!(bit_radius + 0.1 <= hole_radius + EPSILON, "The hole (r={hole_radius}) is too small for boring with the bit (r={bit_radius}), consider increasing radius_min");
-                    ensure!(bit_radius * 2.0 >= hole_radius - EPSILON, "The hole (r={hole_radius}) is too big for boring with the bit (r={bit_radius}), consider reducing radius_max");
+                    ensure!(bit_radius + 0.1 <= hole_radius + EPSILON, "The hole (r={hole_radius}) is too small for boring with the bit (r={bit_radius}), consider increasing diameter_min");
+                    ensure!(bit_radius * 2.0 >= hole_radius - EPSILON, "The hole (r={hole_radius}) is too big for boring with the bit (r={bit_radius}), consider reducing diameter_max");
                 }
 
-                return Ok(FabData {
-                    feed,
-                    rpm,
-                    operation: FabOperation::bore(holes, depth, depth_per_turn, bit_radius),
-                });
+                FabOperation::bore(holes, depth, step, bit_radius)
             },
-        }
+        };
+
+        Ok(FabData {
+            feed: tool.feed,
+            rpm: tool.rpm,
+            operation,
+        })
     }
 }
 

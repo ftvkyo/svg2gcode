@@ -1,18 +1,18 @@
-00 gingerbread-Edge_Cuts.svg EngraveContours { depth: 0.0, offset: 0.0 } V
-  feed 240 rpm 8000
+tour gingerbread-Edge_Cuts.svg v Isolate { depth: 0.0, offset: 0.0 }
+  feed 240 rpm 12000
   rapid 228.828
   plunges 10
   depths none
   cut 1185.928
   passes cw 5 ccw 5
   area cw 7068.449 ccw 6771.715
-01 gingerbread-Holes.svg BoreCircles { depth: 1.6, depth_per_turn: 0.25, radius_min: Some(3.0), radius_max: Some(3.1) } Square { radius: 1.6 }
+bore-mounting gingerbread-Holes.svg e32 Bore { depth: 1.6, step: 0.25, diameter_min: Some(6.0), diameter_max: Some(6.2) }
   feed 120 rpm 8000
   rapid 141.282
   plunges 1
   depths 1.600
   bore 89.700 107.950 1.445
-02 gingerbread-F_Cu.svg EngraveContours { depth: 0.1, offset: 0.2 } V
+copper-top gingerbread-F_Cu.svg v Isolate { depth: 0.1, offset: 0.2 }
   feed 240 rpm 12000
   rapid 226.464
   plunges 5
@@ -20,7 +20,7 @@
   cut 608.665
   passes cw 1 ccw 4
   area cw 6196.829 ccw 451.741
-03 gingerbread-Edge_Cuts.svg CutContours { depth: 1.6, depth_per_pass: 0.4 } Square { radius: 1.5 }
+edge gingerbread-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4 }
   feed 200 rpm 8000
   rapid 234.055
   plunges 5
