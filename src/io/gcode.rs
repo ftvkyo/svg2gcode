@@ -24,20 +24,20 @@ fn make_gcode_contours(config: &SharedFabConfig, data: &FabContourData, feed: f6
         let contour = contours.remove(find_next_contour(&contours, now));
         now = contour.0[0];
 
-        for &depth in &data.depths {
-            let mut points = contour.coords();
-            let p0 = points.next().unwrap();
-            gcode.rapid(p0.x, p0.y);
+        assert!(contour.is_closed());
 
-            gcode.engage();
+        gcode.rapid(now.x, now.y);
+        gcode.engage();
+
+        for &depth in &data.depths {
             gcode.move_z(-depth);
 
-            while let Some(p) = points.next() {
+            for p in contour.coords().skip(1) {
                 gcode.move_xy(p.x, p.y);
             }
-
-            gcode.disengage();
         }
+
+        gcode.disengage();
     }
 
     gcode.spindle_stop();
@@ -135,15 +135,28 @@ pub fn make_gcode(config: &SharedFabConfig, fd: &FabData) -> String {
 mod tests {
     use super::*;
 
+    const CONFIG: SharedFabConfig = SharedFabConfig { resolution: 0.1, safe_height: 2.0 };
+
     fn bore(depth: f64) -> String {
-        let config = SharedFabConfig { resolution: 0.1, safe_height: 2.0 };
         let data = FabHoleData::new(vec![Hole::new(Coord { x: 0.0, y: 0.0 }, 1.5)], depth);
-        make_gcode_boring(&config, &data, 0.25, 1.1, 100.0, 10000.0)
+        make_gcode_boring(&CONFIG, &data, 0.25, 1.1, 100.0, 10000.0)
     }
 
     #[test]
     fn boring_turns() {
         assert!(bore(1.2).contains(" P5"));
         assert!(bore(0.2).contains(" P1"));
+    }
+
+    #[test]
+    fn contour_passes() {
+        let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
+        let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5, 0.75] };
+        let gcode = make_gcode_contours(&CONFIG, &data, 100.0, 10000.0);
+
+        let count = |line| gcode.lines().filter(|&l| l == line).count();
+        assert_eq!(count("G1 Z0"), 1);
+        // Once to start at the safe height, once to retract
+        assert_eq!(count("G0 Z2.0000"), 2);
     }
 }
