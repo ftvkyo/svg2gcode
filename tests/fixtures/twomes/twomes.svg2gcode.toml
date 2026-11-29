@@ -59,6 +59,8 @@ tool = "v"
 kind = "isolate"
 depth = 0.1
 clearance = 0.12
+width = 0.5
+deburr = true
 
 # Cut the edge
 [[jobs]]
