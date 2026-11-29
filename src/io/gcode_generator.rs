@@ -42,6 +42,7 @@ use GCodeState::*;
 pub struct GCodeGenerator {
     speeds: Speeds,
     safe_height: f64,
+    retract: Option<f64>,
     feed: f64,
 
     state: GCodeState,
@@ -49,10 +50,11 @@ pub struct GCodeGenerator {
 }
 
 impl GCodeGenerator {
-    pub fn new(speeds: Speeds, safe_height: f64) -> Self {
+    pub fn new(speeds: Speeds, safe_height: f64, retract: Option<f64>) -> Self {
         Self {
             speeds,
             safe_height,
+            retract,
             feed: speeds.feed,
             state: GCodeState::Stopped,
             actions: vec![
@@ -82,6 +84,9 @@ impl GCodeGenerator {
 
     pub fn engage(&mut self) {
         always_assert_eq!(self.state, SpinningDisengaged);
+        if let Some(retract) = self.retract {
+            self.actions.push(format!("G0 Z{}", Num(retract)));
+        }
         let feed = self.feed_word(self.speeds.plunge);
         self.actions.push(format!("G1 Z0{feed}"));
         self.state = SpinningEngaged;
@@ -160,7 +165,7 @@ mod tests {
 
     #[test]
     fn coordinate_precision() {
-        let mut gcode = GCodeGenerator::new(Speeds { feed: 100.0, plunge: 100.0, rpm: 10000.0 }, 2.0);
+        let mut gcode = GCodeGenerator::new(Speeds { feed: 100.0, plunge: 100.0, rpm: 10000.0 }, 2.0, None);
         gcode.rapid(31.988999998390675, 0.0);
         assert_eq!(gcode.actions.last().unwrap(), "G0 X31.9890 Y0.0000");
 

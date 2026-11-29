@@ -83,6 +83,8 @@ pub struct JobConfig {
 pub struct MachineConfig {
     pub resolution: f64,
     pub safe_height: f64,
+    /// Height to rapid down to before feeding into the material, `safe_height` by default.
+    pub retract: Option<f64>,
     /// Seconds to wait after starting the spindle.
     #[serde(default = "MachineConfig::default_spinup")]
     pub spinup: f64,
@@ -109,6 +111,11 @@ impl FromStr for FabConfig {
 
     fn from_str(content: &str) -> Result<Self> {
         let config: Self = toml::from_str(content)?;
+
+        let machine = &config.machine;
+        if let Some(retract) = machine.retract {
+            ensure!((0.0..=machine.safe_height).contains(&retract), "Retract height {retract} should be between 0 and the safe height {}", machine.safe_height);
+        }
 
         let mut names = HashSet::new();
         for job in &config.jobs {
@@ -186,5 +193,20 @@ mod tests {
         assert!(config(&format!("{JOB}clearance = 0.1{JOB}clearance = 0.1")).is_err());
         assert!(config(&format!("{}clearance = 0.1", JOB.replace("\"v\"", "\"e30\""))).is_err());
         assert!(config(&format!("{}clearance = 0.1", JOB.replace("copper", "../copper"))).is_err());
+    }
+
+    #[test]
+    fn retract_height() {
+        let machine = |retract: f64| format!("
+            name = \"test\"
+            outdir = \"tmp\"
+            machine = {{ resolution = 0.1, safe_height = 2.5, retract = {retract} }}
+            tools = {{}}
+            jobs = []
+        ").parse::<FabConfig>();
+
+        assert!(machine(0.5).is_ok());
+        assert!(machine(3.0).is_err());
+        assert!(machine(-1.0).is_err());
     }
 }

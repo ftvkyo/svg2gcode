@@ -52,6 +52,7 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
     let machine = MachineConfig {
         resolution,
         safe_height: 0.0,
+        retract: None,
         spinup: 0.0,
     };
 

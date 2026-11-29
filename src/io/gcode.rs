@@ -16,7 +16,7 @@ fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) 
 fn make_gcode_contours(config: &MachineConfig, data: &FabContourData, speeds: Speeds) -> String {
     let mut contours: Vec<_> = data.contours.iter().collect();
 
-    let mut gcode = GCodeGenerator::new(speeds, config.safe_height);
+    let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
 
     gcode.spindle_start_cwise(config.spinup);
 
@@ -63,7 +63,7 @@ fn find_next_hole(holes: &Vec<&Hole>, now: Coord) -> usize {
 fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, speeds: Speeds) -> String {
     let mut holes: Vec<_> = data.holes.iter().collect();
 
-    let mut gcode = GCodeGenerator::new(speeds, config.safe_height);
+    let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
 
     gcode.spindle_start_cwise(config.spinup);
 
@@ -87,7 +87,7 @@ fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, speeds: Speed
 fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn: f64, bit_radius: f64, speeds: Speeds) -> String {
     let mut holes: Vec<_> = data.holes.iter().collect();
 
-    let mut gcode = GCodeGenerator::new(speeds, config.safe_height);
+    let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
 
     gcode.spindle_start_cwise(config.spinup);
 
@@ -139,7 +139,7 @@ pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
 mod tests {
     use super::*;
 
-    const CONFIG: MachineConfig = MachineConfig { resolution: 0.1, safe_height: 2.0, spinup: 2.0 };
+    const CONFIG: MachineConfig = MachineConfig { resolution: 0.1, safe_height: 2.0, retract: Some(0.5), spinup: 2.0 };
     const SPEEDS: Speeds = Speeds { feed: 100.0, plunge: 50.0, rpm: 10000.0 };
 
     fn bore(depth: f64) -> String {
@@ -176,6 +176,7 @@ mod tests {
         let gcode = make_gcode_contours(&CONFIG, &data, SPEEDS);
 
         let count = |line| gcode.lines().filter(|&l| l == line).count();
+        assert_eq!(count("G0 Z0.5000"), 1);
         assert_eq!(count("G1 Z0 F50"), 1);
         // Once to start at the safe height, once to retract
         assert_eq!(count("G0 Z2.0000"), 2);
