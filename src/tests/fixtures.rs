@@ -256,7 +256,7 @@ fn cryptodancer_check() -> Result<()> {
     assert!(report.lines().any(|l| l == "  1.000 x 272  drill-holes"));
     // Of the encoders
     assert!(report.lines().any(|l| l == "  2.100 x 2    -- not made by any job"));
-    assert!(report.contains("\nSlots in cryptodancer.drl:\n  1.500 x 4    drill-encoder-legs\n"));
+    assert!(report.contains("\nSlots in cryptodancer.drl:\n  1.500 x 4    bore-encoder-legs\n"));
     Ok(())
 }
 

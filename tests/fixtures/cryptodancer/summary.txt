@@ -283,27 +283,14 @@ drill-holes cryptodancer.drl d09 Drill { depth: 1.2, diameter_min: Some(1.0), di
   drill 97.157 69.714
   drill 98.393 79.117
   drill 98.500 91.763
-drill-encoder-legs cryptodancer.drl d17 Drill { depth: 1.2, diameter_min: Some(1.5), diameter_max: Some(1.6) }
-  feed 200 rpm 8000
-  rapid 218.455
-  plunges 16
-  depths 1.200
-  drill 122.954 87.528
-  drill 123.122 86.900
-  drill 123.290 86.273
-  drill 127.289 92.986
-  drill 127.444 92.407
-  drill 133.772 90.427
-  drill 133.940 89.799
-  drill 134.108 89.172
-  drill 168.486 89.196
-  drill 168.654 89.824
-  drill 168.822 90.452
-  drill 175.150 92.431
-  drill 175.305 93.011
-  drill 179.304 86.297
-  drill 179.472 86.925
-  drill 179.640 87.553
+bore-encoder-legs cryptodancer.drl e10 Bore { depth: 1.2, step: 0.25, diameter_min: Some(1.5), diameter_max: Some(1.6) }
+  feed 120 rpm 12000
+  rapid 212.622
+  plunges 6
+  depths 0.250 0.500 0.750 1.000 1.200
+  cut 113.891
+  passes cw 0 ccw 30
+  area cw 0.000 ccw 23.163
 drill-switch-legs cryptodancer.drl d17 Drill { depth: 1.2, diameter_min: Some(1.7), diameter_max: Some(1.8) }
   feed 200 rpm 8000
   rapid 1485.506

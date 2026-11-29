@@ -26,6 +26,12 @@ diameter = 1.7
 feed = 200
 rpm = 8000
 
+[tools.e10]
+shape = "square"
+diameter = 1.0
+feed = 120
+rpm = 12000
+
 [tools.e22]
 shape = "square"
 diameter = 2.2
@@ -57,13 +63,14 @@ depth = 1.2
 diameter_min = 1.0
 diameter_max = 1.0
 
-# Drill slots for encoder legs
+# Mill slots for encoder legs
 [[jobs]]
-name = "drill-encoder-legs"
+name = "bore-encoder-legs"
 input = "cryptodancer.drl"
-tool = "d17"
-kind = "drill"
+tool = "e10"
+kind = "bore"
 depth = 1.2
+step = 0.25
 diameter_min = 1.5
 diameter_max = 1.6
 
