@@ -15,6 +15,8 @@ use crate::{config::FabConfig, io::gcode::make_gcode};
 /// What a job's G-code does, independent of the order and the formatting of its moves.
 #[derive(Default)]
 struct GCodeSummary {
+    feeds: BTreeSet<String>,
+    rpms: BTreeSet<String>,
     rapid: f64,
     cut: f64,
     plunges: usize,
@@ -74,7 +76,9 @@ impl GCodeSummary {
                     summary.rapid += (next - now).magnitude();
                 },
                 Some("G1") => {
-                    if line.contains('Z') {
+                    if let Some(feed) = word(line, 'F') {
+                        summary.feeds.insert(feed.to_string());
+                    } else if line.contains('Z') {
                         if z > 0.0 && next_z <= 0.0 {
                             summary.plunges += 1;
                             pass_moved = false;
@@ -100,7 +104,9 @@ impl GCodeSummary {
                     pass_moved = true;
                 },
                 Some("G90" | "G21" | "G17" | "M3" | "M5" | "M2") => {},
-                Some(w) if w.starts_with('S') => {},
+                Some(w) if w.starts_with('S') => {
+                    summary.rpms.insert(word(line, 'S').context("S without a value")?.to_string());
+                },
                 other => bail!("unexpected G-code line {other:?}"),
             }
 
@@ -112,11 +118,12 @@ impl GCodeSummary {
     }
 
     fn write(&self, out: &mut String) {
-        let depths: Vec<_> = self.depths.iter().map(String::as_str).collect();
+        let join = |set: &BTreeSet<String>| set.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
 
+        writeln!(out, "  feed {} rpm {}", join(&self.feeds), join(&self.rpms)).unwrap();
         writeln!(out, "  rapid {:.3}", self.rapid).unwrap();
         writeln!(out, "  plunges {}", self.plunges).unwrap();
-        writeln!(out, "  depths {}", if depths.is_empty() { "none".into() } else { depths.join(" ") }).unwrap();
+        writeln!(out, "  depths {}", if self.depths.is_empty() { "none".into() } else { join(&self.depths) }).unwrap();
         if self.passes_cw + self.passes_ccw > 0 {
             writeln!(out, "  cut {:.3}", self.cut).unwrap();
             writeln!(out, "  passes cw {} ccw {}", self.passes_cw, self.passes_ccw).unwrap();
