@@ -35,6 +35,8 @@ pub struct ToolConfig {
     #[serde(flatten)]
     pub shape: ToolShape,
     pub feed: f64,
+    /// Feed along Z, `feed` by default.
+    pub plunge: Option<f64>,
     pub rpm: f64,
 }
 

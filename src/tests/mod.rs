@@ -63,6 +63,7 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
     let tool = ToolConfig {
         shape: ToolShape::V { angle: 30.0, tip: 0.0 },
         feed: 0.0,
+        plunge: None,
         rpm: 0.0,
     };
 

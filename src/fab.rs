@@ -133,10 +133,16 @@ fn hole_filter(hole: &Hole, diameter_min: Option<f64>, diameter_max: Option<f64>
     diameter_min.is_none_or(|min| diameter >= min) && diameter_max.is_none_or(|max| diameter <= max)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Speeds {
+    pub feed: f64,
+    pub plunge: f64,
+    pub rpm: f64,
+}
+
 #[derive(Debug)]
 pub struct FabData {
-    pub feed: f64,
-    pub rpm: f64,
+    pub speeds: Speeds,
     pub operation: FabOperation,
 }
 
@@ -189,8 +195,11 @@ impl FabData {
         };
 
         Ok(FabData {
-            feed: tool.feed,
-            rpm: tool.rpm,
+            speeds: Speeds {
+                feed: tool.feed,
+                plunge: tool.plunge.unwrap_or(tool.feed),
+                rpm: tool.rpm,
+            },
             operation,
         })
     }

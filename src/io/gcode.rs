@@ -1,6 +1,6 @@
 use geo::{Coord, LineString, Vector2DOps};
 
-use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
+use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole, Speeds}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
 fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) {
@@ -13,10 +13,10 @@ fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) 
 }
 
 
-fn make_gcode_contours(config: &MachineConfig, data: &FabContourData, feed: f64, rpm: f64) -> String {
+fn make_gcode_contours(config: &MachineConfig, data: &FabContourData, speeds: Speeds) -> String {
     let mut contours: Vec<_> = data.contours.iter().collect();
 
-    let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
+    let mut gcode = GCodeGenerator::new(speeds, config.safe_height);
 
     gcode.spindle_start_cwise(config.spinup);
 
@@ -60,10 +60,10 @@ fn find_next_hole(holes: &Vec<&Hole>, now: Coord) -> usize {
 }
 
 
-fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, feed: f64, rpm: f64) -> String {
+fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, speeds: Speeds) -> String {
     let mut holes: Vec<_> = data.holes.iter().collect();
 
-    let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
+    let mut gcode = GCodeGenerator::new(speeds, config.safe_height);
 
     gcode.spindle_start_cwise(config.spinup);
 
@@ -84,10 +84,10 @@ fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, feed: f64, rp
 }
 
 
-fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn: f64, bit_radius: f64, feed: f64, rpm: f64) -> String {
+fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn: f64, bit_radius: f64, speeds: Speeds) -> String {
     let mut holes: Vec<_> = data.holes.iter().collect();
 
-    let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
+    let mut gcode = GCodeGenerator::new(speeds, config.safe_height);
 
     gcode.spindle_start_cwise(config.spinup);
 
@@ -119,19 +119,18 @@ fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn:
 
 
 pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
-    let feed = fd.feed;
-    let rpm = fd.rpm;
+    let speeds = fd.speeds;
     match &fd.operation {
         | FabOperation::Engrave(data)
-        | FabOperation::Cut(data) => make_gcode_contours(config, data, feed, rpm),
+        | FabOperation::Cut(data) => make_gcode_contours(config, data, speeds),
 
-        FabOperation::Drilling(data) => make_gcode_drilling(config, data, feed, rpm),
+        FabOperation::Drilling(data) => make_gcode_drilling(config, data, speeds),
 
         FabOperation::Boring {
             data,
             depth_per_turn,
             bit_radius,
-        } => make_gcode_boring(config, data, *depth_per_turn, *bit_radius, feed, rpm),
+        } => make_gcode_boring(config, data, *depth_per_turn, *bit_radius, speeds),
     }
 }
 
@@ -141,10 +140,11 @@ mod tests {
     use super::*;
 
     const CONFIG: MachineConfig = MachineConfig { resolution: 0.1, safe_height: 2.0, spinup: 2.0 };
+    const SPEEDS: Speeds = Speeds { feed: 100.0, plunge: 50.0, rpm: 10000.0 };
 
     fn bore(depth: f64) -> String {
         let data = FabHoleData::new(vec![Hole::new(Coord { x: 0.0, y: 0.0 }, 1.5)], depth);
-        make_gcode_boring(&CONFIG, &data, 0.25, 1.1, 100.0, 10000.0)
+        make_gcode_boring(&CONFIG, &data, 0.25, 1.1, SPEEDS)
     }
 
     #[test]
@@ -173,12 +173,22 @@ mod tests {
     fn contour_passes() {
         let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
         let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5, 0.75] };
-        let gcode = make_gcode_contours(&CONFIG, &data, 100.0, 10000.0);
+        let gcode = make_gcode_contours(&CONFIG, &data, SPEEDS);
 
         let count = |line| gcode.lines().filter(|&l| l == line).count();
-        assert_eq!(count("G1 Z0"), 1);
+        assert_eq!(count("G1 Z0 F50"), 1);
         // Once to start at the safe height, once to retract
         assert_eq!(count("G0 Z2.0000"), 2);
+    }
+
+    #[test]
+    fn plunge_feed() {
+        let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
+        let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5] };
+        let gcode = make_gcode_contours(&CONFIG, &data, SPEEDS);
+
+        let feeds: Vec<_> = gcode.lines().filter_map(|l| l.split_once(" F").map(|(_, f)| f)).collect();
+        assert_eq!(feeds, ["100", "50", "100", "50", "100"]);
     }
 
     #[test]
@@ -186,7 +196,7 @@ mod tests {
         let near = LineString::from(vec![(11.0, 11.0), (10.0, 11.0), (10.0, 10.0), (11.0, 10.0), (11.0, 11.0)]);
         let far = LineString::from(vec![(20.0, 20.0), (21.0, 20.0), (21.0, 21.0), (20.0, 21.0), (20.0, 20.0)]);
         let data = FabContourData { contours: vec![far, near], depths: vec![0.25] };
-        let gcode = make_gcode_contours(&CONFIG, &data, 100.0, 10000.0);
+        let gcode = make_gcode_contours(&CONFIG, &data, SPEEDS);
 
         let rapid = gcode.lines().find(|l| l.starts_with("G0 X")).unwrap();
         assert_eq!(rapid, "G0 X10.0000 Y10.0000");

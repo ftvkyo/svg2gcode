@@ -78,7 +78,8 @@ impl GCodeSummary {
                 Some("G1") => {
                     if let Some(feed) = word(line, 'F') {
                         summary.feeds.insert(feed.to_string());
-                    } else if line.contains('Z') {
+                    }
+                    if line.contains('Z') {
                         if z > 0.0 && next_z <= 0.0 {
                             summary.plunges += 1;
                             pass_moved = false;

@@ -1,3 +1,5 @@
+use crate::fab::Speeds;
+
 macro_rules! always_assert_eq {
     ($a:expr, $b:expr) => {
         let a = &$a;
@@ -38,22 +40,26 @@ enum GCodeState {
 use GCodeState::*;
 
 pub struct GCodeGenerator {
+    speeds: Speeds,
     safe_height: f64,
+    feed: f64,
 
     state: GCodeState,
     actions: Vec<String>,
 }
 
 impl GCodeGenerator {
-    pub fn new(feed: f64, rpm: f64, safe_height: f64) -> Self {
+    pub fn new(speeds: Speeds, safe_height: f64) -> Self {
         Self {
+            speeds,
             safe_height,
+            feed: speeds.feed,
             state: GCodeState::Stopped,
             actions: vec![
                 format!("G90"), // Absolute
                 format!("G21"), // Use millimeters
-                format!("G1 F{feed}"), // Feed
-                format!("S{rpm}"), // Spindle
+                format!("G1 F{}", speeds.feed), // Feed
+                format!("S{}", speeds.rpm), // Spindle
                 format!("G0 Z{}", Num(safe_height)), // Go to safe height
             ],
         }
@@ -76,7 +82,8 @@ impl GCodeGenerator {
 
     pub fn engage(&mut self) {
         always_assert_eq!(self.state, SpinningDisengaged);
-        self.actions.push(format!("G1 Z0"));
+        let feed = self.feed_word(self.speeds.plunge);
+        self.actions.push(format!("G1 Z0{feed}"));
         self.state = SpinningEngaged;
     }
 
@@ -93,12 +100,14 @@ impl GCodeGenerator {
 
     pub fn move_xy(&mut self, x: f64, y: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 X{} Y{}", Num(x), Num(y)));
+        let feed = self.feed_word(self.speeds.feed);
+        self.actions.push(format!("G1 X{} Y{}{feed}", Num(x), Num(y)));
     }
 
     pub fn move_z(&mut self, z: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 Z{}", Num(z)));
+        let feed = self.feed_word(self.speeds.plunge);
+        self.actions.push(format!("G1 Z{}{feed}", Num(z)));
     }
 
     pub fn helix_ccwise(&mut self, end_x: f64, end_y: f64, end_z: f64, offset_x: f64, offset_y: f64, turns: usize) {
@@ -116,14 +125,25 @@ impl GCodeGenerator {
         // - G2 - clockwise
         // - G3 - counterclockwise
 
-        self.actions.push(format!("G3 X{} Y{} Z{} I{} J{} P{}", Num(end_x), Num(end_y), Num(end_z), Num(offset_x), Num(offset_y), turns));
+        let feed = self.feed_word(self.speeds.feed);
+        self.actions.push(format!("G3 X{} Y{} Z{} I{} J{} P{}{feed}", Num(end_x), Num(end_y), Num(end_z), Num(offset_x), Num(offset_y), turns));
     }
 
     pub fn arc_ccwise(&mut self, end_x: f64, end_y: f64, offset_x: f64, offset_y: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
 
         self.actions.push(format!("G17"));
-        self.actions.push(format!("G3 X{} Y{} I{} J{}", Num(end_x), Num(end_y), Num(offset_x), Num(offset_y)));
+        let feed = self.feed_word(self.speeds.feed);
+        self.actions.push(format!("G3 X{} Y{} I{} J{}{feed}", Num(end_x), Num(end_y), Num(offset_x), Num(offset_y)));
+    }
+
+    /// An ` F` word if the move needs another feed than the last one.
+    fn feed_word(&mut self, feed: f64) -> String {
+        if feed == self.feed {
+            return String::new();
+        }
+        self.feed = feed;
+        format!(" F{feed}")
     }
 
     pub fn into_string(mut self) -> String {
@@ -140,7 +160,7 @@ mod tests {
 
     #[test]
     fn coordinate_precision() {
-        let mut gcode = GCodeGenerator::new(100.0, 10000.0, 2.0);
+        let mut gcode = GCodeGenerator::new(Speeds { feed: 100.0, plunge: 100.0, rpm: 10000.0 }, 2.0);
         gcode.rapid(31.988999998390675, 0.0);
         assert_eq!(gcode.actions.last().unwrap(), "G0 X31.9890 Y0.0000");
 
