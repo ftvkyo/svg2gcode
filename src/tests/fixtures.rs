@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use geo::{Area, Coord, LineString, Polygon, Vector2DOps};
 
 use super::*;
-use crate::{config::FabConfig, io::gcode::make_gcode};
+use crate::{check::check, config::FabConfig, io::gcode::make_gcode};
 
 
 /// What a job's G-code does, independent of the order and the formatting of its moves.
@@ -216,6 +216,18 @@ fn check_board(board: &str) -> Result<()> {
 #[test]
 fn cryptodancer() -> Result<()> {
     check_board("cryptodancer")
+}
+
+#[test]
+fn cryptodancer_check() -> Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cryptodancer");
+    let config = FabConfig::from_file(&dir.join("cryptodancer.svg2gcode.toml"))?.relative_to(&dir);
+    let report = check(&config)?;
+
+    assert!(report.lines().any(|l| l == "  1.000 x 170  drill-holes"));
+    // Between the side legs of the switches and their centres
+    assert!(report.lines().any(|l| l == "  2.100 x 2    -- not made by any job"));
+    Ok(())
 }
 
 #[test]

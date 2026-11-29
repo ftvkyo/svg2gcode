@@ -128,7 +128,7 @@ impl FabOperation {
     }
 }
 
-fn hole_filter(hole: &Hole, diameter_min: Option<f64>, diameter_max: Option<f64>) -> bool {
+pub fn hole_filter(hole: &Hole, diameter_min: Option<f64>, diameter_max: Option<f64>) -> bool {
     let diameter = hole.radius * 2.0;
     diameter_min.is_none_or(|min| diameter >= min) && diameter_max.is_none_or(|max| diameter <= max)
 }
