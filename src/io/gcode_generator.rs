@@ -44,7 +44,7 @@ impl GCodeGenerator {
                 format!("G21"), // Use millimeters
                 format!("G1 F{feed}"), // Feed
                 format!("S{rpm}"), // Spindle
-                format!("G0 Z{safe_height}"), // Go to safe height
+                format!("G0 Z{safe_height:.4}"), // Go to safe height
             ],
         }
     }
@@ -75,23 +75,23 @@ impl GCodeGenerator {
 
     pub fn disengage(&mut self) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 Z{}", self.safe_height));
+        self.actions.push(format!("G1 Z{:.4}", self.safe_height));
         self.state = SpinningDisengaged;
     }
 
     pub fn rapid(&mut self, x: f64, y: f64) {
         always_assert_ne!(self.state, SpinningEngaged);
-        self.actions.push(format!("G0 X{x} Y{y}"));
+        self.actions.push(format!("G0 X{x:.4} Y{y:.4}"));
     }
 
     pub fn move_xy(&mut self, x: f64, y: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 X{x} Y{y}"));
+        self.actions.push(format!("G1 X{x:.4} Y{y:.4}"));
     }
 
     pub fn move_z(&mut self, z: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 Z{z}"));
+        self.actions.push(format!("G1 Z{z:.4}"));
     }
 
     pub fn helix_ccwise(&mut self, end_x: f64, end_y: f64, end_z: f64, offset_x: f64, offset_y: f64, turns: usize) {
@@ -109,19 +109,32 @@ impl GCodeGenerator {
         // - G2 - clockwise
         // - G3 - counterclockwise
 
-        self.actions.push(format!("G3 X{end_x} Y{end_y} Z{end_z} I{offset_x} J{offset_y} P{turns}"));
+        self.actions.push(format!("G3 X{end_x:.4} Y{end_y:.4} Z{end_z:.4} I{offset_x:.4} J{offset_y:.4} P{turns}"));
     }
 
     pub fn arc_ccwise(&mut self, end_x: f64, end_y: f64, offset_x: f64, offset_y: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
 
         self.actions.push(format!("G17"));
-        self.actions.push(format!("G3 X{end_x} Y{end_y} I{offset_x} J{offset_y}"));
+        self.actions.push(format!("G3 X{end_x:.4} Y{end_y:.4} I{offset_x:.4} J{offset_y:.4}"));
     }
 
     pub fn into_string(mut self) -> String {
         always_assert_eq!(self.state, Stopped);
         self.actions.push(format!("M2"));
         self.actions.join("\n")
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coordinate_precision() {
+        let mut gcode = GCodeGenerator::new(100.0, 10000.0, 2.0);
+        gcode.rapid(31.988999998390675, 0.0);
+        assert_eq!(gcode.actions.last().unwrap(), "G0 X31.9890 Y0.0000");
     }
 }
