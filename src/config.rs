@@ -4,14 +4,14 @@ use anyhow::Result;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, PartialEq)]
-#[serde(tag = "shape")]
+#[serde(tag = "shape", deny_unknown_fields)]
 pub enum BitShape {
     V,
     Square { radius: f64 },
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(tag = "kind")]
+#[serde(tag = "kind", deny_unknown_fields)]
 pub enum JobKind {
     EngraveContours {
         depth: f64,
@@ -35,6 +35,7 @@ pub enum JobKind {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JobConfig {
     pub input: PathBuf,
     pub job: JobKind,
@@ -44,12 +45,14 @@ pub struct JobConfig {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SharedFabConfig {
     pub resolution: f64,
     pub safe_height: f64,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FabConfig {
     pub name: String,
     pub outdir: PathBuf,
@@ -71,5 +74,32 @@ impl FabConfig {
         }
 
         self
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_fields() {
+        let config = |job: &str| toml::from_str::<FabConfig>(&format!("
+            name = \"test\"
+            outdir = \"tmp\"
+            shared = {{ resolution = 0.1, safe_height = 2.5 }}
+            [[jobs]]
+            input = \"test.svg\"
+            bit = {{ shape = \"V\" }}
+            feed = 240
+            rpm = 8000
+            {job}
+        "));
+
+        assert!(config("job = { kind = \"EngraveContours\", depth = 0.1, offset = 0.2 }").is_ok());
+        assert!(config("job = { kind = \"EngraveContours\", depth = 0.1, ofset = 0.2 }").is_err());
+        assert!(config("job = { kind = \"EngraveContours\", depth = 0.1, offset = 0.2 }\nspeed = 1").is_err());
+        assert!(toml::from_str::<BitShape>("shape = \"Square\"\nradius = 1.5").is_ok());
+        assert!(toml::from_str::<BitShape>("shape = \"Square\"\nradius = 1.5\ndiameter = 3").is_err());
     }
 }
