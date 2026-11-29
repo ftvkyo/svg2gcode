@@ -1,6 +1,5 @@
 use anyhow::{bail, ensure, Result};
-use geo::{BooleanOps, Coord, Intersects, LineString, MultiPolygon, Polygon, Simplify, Vector2DOps};
-use geo_offset::Offset;
+use geo::{algorithm::{buffer::{BufferStyle, LineJoin}, orient::Direction}, unary_union, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
 use log::debug;
 
 use crate::{config::{JobConfig, SharedFabConfig}, io::svg_input::SvgPrimitives, shape::EPSILON};
@@ -28,39 +27,29 @@ pub struct FabContourData {
 
 impl FabContourData {
     pub fn new(polygons: MultiPolygon, depths: Vec<f64>, offset: f64, resolution: f64) -> Self {
-        let arc_resolution = geo_offset::ArcResolution::SegmentLength(resolution);
+        // unary_union sums windings, so oppositely wound copies of a shape would cancel out
+        let polygons_united = unary_union(&polygons.orient(Direction::Default));
 
-        let mut polygons_offset = vec![];
-        for polygon in polygons {
-            polygons_offset.extend(polygon.offset_with_arc_resolution(offset, arc_resolution).unwrap());
-        }
-        // let mut contours = MultiPolygon::from(polygons_offset);
-
-        let find_next = |polygons: &Vec<Polygon>, current: &MultiPolygon| -> Option<usize> {
-            polygons.iter()
-                .enumerate()
-                .find_map(|(i, p)| if p.intersects(current) { Some(i) } else { None })
+        let polygons_united = if offset > 0.0 {
+            let style = BufferStyle::new(offset).line_join(LineJoin::Round(resolution / offset));
+            polygons_united.buffer_with_style(style)
+        } else {
+            polygons_united
         };
 
-        let mut polygons_united = vec![];
-        while let Some(p_leader) = polygons_offset.pop() {
-            let mut p_leader = MultiPolygon::from(p_leader);
+        // Exteriors clockwise and interiors counter-clockwise: climb milling with M3
+        let polygons_united = polygons_united.simplify(resolution / 5.0).orient(Direction::Reversed);
 
-            while let Some(pi) = find_next(&polygons_offset, &p_leader) {
-                let p = polygons_offset.remove(pi);
-                p_leader = p_leader.union(&p);
-            }
-
-            p_leader = p_leader.simplify(resolution / 5.0);
-
-            polygons_united.extend(p_leader.into_iter());
-        }
+        // Union and simplification can leave zero-area rings behind
+        let is_degenerate = |ring: &LineString| Polygon::new(ring.clone(), vec![]).unsigned_area() < EPSILON;
 
         let mut contours = vec![];
 
         for polygon in polygons_united {
-            contours.extend(polygon.interiors().into_iter().cloned());
-            contours.push(polygon.exterior().clone());
+            contours.extend(polygon.interiors().into_iter().filter(|ring| !is_degenerate(ring)).cloned());
+            if !is_degenerate(polygon.exterior()) {
+                contours.push(polygon.exterior().clone());
+            }
         }
 
         Self {
@@ -251,6 +240,8 @@ impl FabData {
 
 #[cfg(test)]
 mod tests {
+    use geo::{polygon, Winding};
+
     use super::*;
 
     fn cut_depths(depth: f64, depth_per_pass: f64) -> Vec<f64> {
@@ -265,5 +256,50 @@ mod tests {
         assert_eq!(cut_depths(1.0, 0.25), vec![0.25, 0.5, 0.75, 1.0]);
         assert_eq!(cut_depths(1.2, 0.25), vec![0.25, 0.5, 0.75, 1.0, 1.2]);
         assert_eq!(cut_depths(0.2, 0.25), vec![0.2]);
+    }
+
+    #[test]
+    fn contours_united() {
+        let polygons = MultiPolygon::new(vec![
+            polygon![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 1.0, y: 1.0), (x: 0.0, y: 1.0)],
+            polygon![(x: 0.5, y: 0.5), (x: 1.5, y: 0.5), (x: 1.5, y: 1.5), (x: 0.5, y: 1.5)],
+        ]);
+
+        let data = FabContourData::new(polygons, vec![1.0], 1.0, 0.1);
+
+        assert_eq!(data.contours.len(), 1);
+        assert!(data.contours[0].is_cw());
+    }
+
+    #[test]
+    fn contours_oriented() {
+        let polygons = MultiPolygon::new(vec![
+            polygon!(
+                exterior: [(x: 0.0, y: 0.0), (x: 0.0, y: 3.0), (x: 3.0, y: 3.0), (x: 3.0, y: 0.0)],
+                interiors: [[(x: 1.0, y: 1.0), (x: 2.0, y: 1.0), (x: 2.0, y: 2.0), (x: 1.0, y: 2.0)]],
+            ),
+        ]);
+
+        let data = FabContourData::new(polygons, vec![1.0], 0.0, 0.1);
+
+        let [interior, exterior] = data.contours.as_slice() else {
+            panic!("Got {:?}", data.contours);
+        };
+
+        assert!(exterior.is_cw());
+        assert!(interior.is_ccw());
+    }
+
+    #[test]
+    fn contours_winding_independent() {
+        let polygons = MultiPolygon::new(vec![
+            polygon![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 1.0, y: 1.0), (x: 0.0, y: 1.0)],
+            polygon![(x: 0.0, y: 0.0), (x: 0.0, y: 1.0), (x: 1.0, y: 1.0), (x: 1.0, y: 0.0)],
+            polygon![(x: 5.0, y: 5.0), (x: 5.0, y: 6.0), (x: 6.0, y: 6.0), (x: 6.0, y: 5.0)],
+        ]);
+
+        let data = FabContourData::new(polygons, vec![1.0], 0.0, 0.1);
+
+        assert_eq!(data.contours.len(), 2, "Got {:?}", data.contours);
     }
 }

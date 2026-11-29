@@ -32,9 +32,6 @@ in
 
     cargoLock = {
       lockFile = ./Cargo.lock;
-      outputHashes = {
-        "geo-offset-0.4.0" = "sha256-DNSwEell3nYZcBmmbAVSFt+Vsc7zTDWJ/SME6rFK5iE=";
-      };
     };
   };
 }
