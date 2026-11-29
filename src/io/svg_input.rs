@@ -44,6 +44,7 @@ impl SvgContext {
                 "transform" => {
                     transformed = *val != "translate(0 0) scale(1 1)";
                 },
+                "class" => {},
                 attr => {
                     bail!("Attribute {attr} (value {val}) is not supported");
                 },
@@ -375,6 +376,13 @@ mod tests {
 
         let circle = r#"<svg><g transform="scale(-1 1)"><g><circle cx="0" cy="0" r="1"/></g></g></svg>"#;
         assert!(process_svg(svg::read(circle).unwrap(), 0.1).is_err());
+    }
+
+    #[test]
+    fn group_class() {
+        let text = r#"<svg><g style="stroke-width:0.3"><g class="stroked-text"><path d="M56 58.7 L57 60.7"/></g></g></svg>"#;
+        let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
+        assert_eq!(shapes.lines.len(), 1);
     }
 
     #[test]
