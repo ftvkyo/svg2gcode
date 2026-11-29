@@ -7,48 +7,59 @@ use svg::{node::element::{path, tag}, parser::Event, Parser};
 
 use crate::{fab::Hole, shape::{flatten_arc, flatten_cubic, flatten_quadratic, Circle, IntoPolygon, ThickLineString}};
 
-fn parse_stroke_width(style: &str) -> Result<Option<f64>> {
-    let mut stroke_width = None;
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Style {
+    stroke_width: Option<f64>,
+    filled: Option<bool>,
+}
 
-    for prop in style.split(";") {
-        if let Some((prop_key, prop_val)) = prop.split_once(":") {
-            let prop_key = prop_key.trim();
-            let prop_val = prop_val.trim();
+impl Style {
+    pub fn parse(style: &str) -> Result<Self> {
+        let mut parsed = Self::default();
 
-            match prop_key {
-                "stroke-width" => {
-                    stroke_width = Some(prop_val.parse()?);
-                },
-                _ => {}
+        for prop in style.split(";") {
+            if let Some((prop_key, prop_val)) = prop.split_once(":") {
+                let prop_key = prop_key.trim();
+                let prop_val = prop_val.trim();
+
+                match prop_key {
+                    "stroke-width" => {
+                        parsed.stroke_width = Some(prop_val.parse()?);
+                    },
+                    "fill" => {
+                        parsed.filled = Some(prop_val != "none");
+                    },
+                    _ => {}
+                }
             }
         }
-    }
 
-    Ok(stroke_width)
+        Ok(parsed)
+    }
 }
 
 
 pub struct SvgContext {
-    stroke_width: Vec<Option<f64>>,
+    styles: Vec<Style>,
     transformed: Vec<bool>,
 }
 
 impl SvgContext {
     pub fn new() -> Self {
         Self {
-            stroke_width: vec![],
+            styles: vec![],
             transformed: vec![],
         }
     }
 
     pub fn group_push(&mut self, attrs: &HashMap<String, svg::node::Value>) -> Result<()> {
-        let mut stroke_width: Option<f64> = None;
+        let mut style = Style::default();
         let mut transformed = false;
 
         for (attr, val) in attrs {
             match attr.as_str() {
                 "style" => {
-                    stroke_width = parse_stroke_width(val)?;
+                    style = Style::parse(val)?;
                 },
                 "transform" => {
                     transformed = *val != "translate(0 0) scale(1 1)";
@@ -60,14 +71,14 @@ impl SvgContext {
             }
         }
 
-        self.stroke_width.push(stroke_width);
+        self.styles.push(style);
         self.transformed.push(transformed);
 
         Ok(())
     }
 
     pub fn group_pop(&mut self) -> Result<()> {
-        assert!(self.stroke_width.pop().is_some());
+        assert!(self.styles.pop().is_some());
         assert!(self.transformed.pop().is_some());
         Ok(())
     }
@@ -76,17 +87,17 @@ impl SvgContext {
         self.transformed.iter().any(|x| *x)
     }
 
-    pub fn get_stroke_width(&self, element_style: Option<&str>) -> Result<f64> {
-        if let Some(val) = element_style.map(parse_stroke_width).transpose()?.flatten() {
-            return Ok(val);
-        }
-
-        let val = self.stroke_width.iter().filter_map(|x| *x).last();
+    pub fn get_stroke_width(&self, element: &Style) -> Result<f64> {
+        let val = once(element).chain(self.styles.iter().rev()).find_map(|s| s.stroke_width);
         if let Some(val) = val {
             return Ok(val);
         }
 
         bail!("default (not set) stroke width is not supported");
+    }
+
+    pub fn is_filled(&self, element: &Style) -> bool {
+        once(element).chain(self.styles.iter().rev()).find_map(|s| s.filled).unwrap_or(true)
     }
 }
 
@@ -161,7 +172,9 @@ impl PathBuilder {
 pub struct SvgPrimitives {
     pub lines: Vec<ThickLineString>,
     pub polygons: Vec<Polygon>,
+    pub outlines: Vec<Polygon>,
     pub circles: Vec<Circle>,
+    pub rings: Vec<Circle>,
 }
 
 impl SvgPrimitives {
@@ -169,7 +182,9 @@ impl SvgPrimitives {
         Self {
             lines: vec![],
             polygons: vec![],
+            outlines: vec![],
             circles: vec![],
+            rings: vec![],
         }
     }
 
@@ -208,7 +223,7 @@ impl SvgPrimitives {
         self.lines = new_lines;
     }
 
-    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, style: Option<&str>, resolution: f64) -> Result<()> {
+    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, style: &Style, resolution: f64) -> Result<()> {
         let mut builder = PathBuilder::new();
         let mut cubic_control: Option<Coord> = None;
         let mut quadratic_control: Option<Coord> = None;
@@ -341,7 +356,11 @@ impl SvgPrimitives {
                 &Close => {
                     ensure!(commands.next().is_none(), "Multiple subpaths are not supported");
                     let polygon = builder.close()?;
-                    self.polygons.push(polygon);
+                    if ctx.is_filled(style) {
+                        self.polygons.push(polygon);
+                    } else {
+                        self.outlines.push(polygon);
+                    }
                     return Ok(());
                 },
             }
@@ -360,24 +379,34 @@ impl SvgPrimitives {
         Ok(())
     }
 
-    pub fn add_circle(&mut self, center: Coord, radius: f64) -> Result<()> {
+    pub fn add_circle(&mut self, center: Coord, radius: f64, filled: bool) -> Result<()> {
         ensure!(radius > 0.0, "Circle radius should be greater than 0");
-        self.circles.push(Circle::new(center, radius));
+
+        let circle = Circle::new(center, radius);
+        if filled {
+            self.circles.push(circle);
+        } else {
+            self.rings.push(circle);
+        }
+
         Ok(())
     }
 
     pub fn holes(&self) -> impl Iterator<Item = Hole> {
         self.circles.iter()
+            .chain(self.rings.iter())
             .map(|c| Hole::new(c.center, c.radius))
     }
 
     pub fn polygons(mut self, resolution: f64) -> MultiPolygon {
         self.join_all_lines();
 
-        // Closed loops are outlines: one inside another is a cutout, as in Edge.Cuts
+        // Closed loops and unfilled shapes are outlines: one inside another is a cutout, as in Edge.Cuts
         let (loops, lines): (Vec<_>, Vec<_>) = self.lines.into_iter().partition(|l| l.is_closed());
         let outlines = loops.into_iter()
             .map(|l| l.into_polygon(resolution))
+            .chain(self.outlines.into_iter())
+            .chain(self.rings.into_iter().map(|c| c.into_polygon(resolution)))
             .fold(MultiPolygon::new(vec![]), |outlines, p| outlines.xor(&p));
 
         self.circles.into_iter().map(|c| c.into_polygon(resolution))
@@ -423,8 +452,9 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
 
                 let data = attrs.get("d").context("No 'd' on a path")?;
                 let data = path::Data::parse(data)?;
+                let style = attrs.get("style").map(|s| Style::parse(s)).transpose()?.unwrap_or_default();
 
-                if let Err(err) = shapes.add_from_path(&ctx, data, attrs.get("style").map(|s| s.as_ref()), resolution) {
+                if let Err(err) = shapes.add_from_path(&ctx, data, &style, resolution) {
                     error!("Error processing {event:?}, skipping it:\n{err}");
                 }
             },
@@ -437,8 +467,9 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
                 let cx: f64 = attrs.get("cx").context("No 'cx' on circle")?.parse()?;
                 let cy: f64 = attrs.get("cy").context("No 'cy' on circle")?.parse()?;
                 let r: f64 = attrs.get("r").context("No 'r' on circle")?.parse()?;
+                let style = attrs.get("style").map(|s| Style::parse(s)).transpose()?.unwrap_or_default();
 
-                shapes.add_circle(Coord { x: cx, y: cy }, r)?;
+                shapes.add_circle(Coord { x: cx, y: cy }, r, ctx.is_filled(&style))?;
             },
 
             /* Handle parser errors */
@@ -518,7 +549,7 @@ mod tests {
 
         let line = |d| {
             let mut shapes = SvgPrimitives::new();
-            shapes.add_from_path(&ctx, path::Data::parse(d).unwrap(), None, 0.1).unwrap();
+            shapes.add_from_path(&ctx, path::Data::parse(d).unwrap(), &Style::default(), 0.1).unwrap();
             shapes.lines.pop().unwrap()
         };
 
@@ -562,11 +593,25 @@ mod tests {
     }
 
     #[test]
+    fn unfilled_outlines() {
+        let text = r#"<svg><g style="fill:none; stroke-width:0.1">
+            <path d="M0 0 L10 0 L10 10 L0 10 Z"/><circle cx="7" cy="7" r="1"/></g>
+            <path style="fill:none" d="M2 2 L4 2 L4 4 L2 4 Z"/></svg>"#;
+        let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
+
+        assert_eq!(shapes.holes().count(), 1);
+
+        let polygons = shapes.polygons(0.1);
+        assert_eq!(polygons.0.len(), 1);
+        assert_eq!(polygons.0[0].interiors().len(), 2);
+    }
+
+    #[test]
     fn multiple_subpaths() {
         let mut shapes = SvgPrimitives::new();
         let data = path::Data::parse("M0 0 L1 0 L1 1 Z M2 2 L3 2 L3 3 Z").unwrap();
 
-        assert!(shapes.add_from_path(&SvgContext::new(), data, None, 0.1).is_err());
+        assert!(shapes.add_from_path(&SvgContext::new(), data, &Style::default(), 0.1).is_err());
         assert!(shapes.polygons.is_empty());
     }
 
