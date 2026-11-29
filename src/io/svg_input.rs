@@ -1,7 +1,7 @@
 use std::{collections::HashMap, iter::once};
 
 use anyhow::{bail, ensure, Context, Result};
-use geo::{Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
+use geo::{AffineOps, AffineTransform, Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
 use log::{error, warn};
 use svg::{node::element::{path, tag}, parser::Event, Parser};
 
@@ -39,22 +39,69 @@ impl Style {
 }
 
 
+/// An SVG transform list, like `translate(10 0) rotate(90)`.
+pub fn parse_transform(text: &str) -> Result<AffineTransform> {
+    let mut transforms = vec![];
+
+    for item in text.split(')') {
+        let item = item.trim().trim_start_matches(',').trim();
+        if item.is_empty() {
+            continue;
+        }
+
+        let (name, args) = item.split_once('(').with_context(|| format!("Malformed transform {text:?}"))?;
+        let args = args.split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|a| !a.is_empty())
+            .map(str::parse)
+            .collect::<Result<Vec<f64>, _>>()?;
+
+        let origin = Coord { x: 0.0, y: 0.0 };
+        transforms.push(match (name.trim(), args.as_slice()) {
+            ("matrix", &[a, b, c, d, e, f]) => AffineTransform::new(a, c, e, b, d, f),
+            ("translate", &[x]) => AffineTransform::translate(x, 0.0),
+            ("translate", &[x, y]) => AffineTransform::translate(x, y),
+            ("scale", &[s]) => AffineTransform::scale(s, s, origin),
+            ("scale", &[x, y]) => AffineTransform::scale(x, y, origin),
+            ("rotate", &[angle]) => AffineTransform::rotate(angle, origin),
+            ("rotate", &[angle, x, y]) => AffineTransform::rotate(angle, Coord { x, y }),
+            ("skewX", &[angle]) => AffineTransform::new(1.0, angle.to_radians().tan(), 0.0, 0.0, 1.0, 0.0),
+            ("skewY", &[angle]) => AffineTransform::new(1.0, 0.0, 0.0, angle.to_radians().tan(), 1.0, 0.0),
+            _ => bail!("Unsupported transform {item:?}"),
+        });
+    }
+
+    // The last transform in the list applies first
+    Ok(transforms.iter().rev().fold(AffineTransform::identity(), |acc, t| acc.compose(t)))
+}
+
+/// The factor a transform scales lengths by, if it scales them equally in every direction.
+fn uniform_scale(t: &AffineTransform) -> Option<f64> {
+    let (x, y) = (t.a().hypot(t.d()), t.b().hypot(t.e()));
+    let orthogonal = (t.a() * t.b() + t.d() * t.e()).abs() < EPSILON;
+    (orthogonal && (x - y).abs() < EPSILON).then_some(x)
+}
+
 pub struct SvgContext {
     styles: Vec<Style>,
-    transformed: Vec<bool>,
+    transforms: Vec<AffineTransform>,
 }
 
 impl SvgContext {
     pub fn new() -> Self {
         Self {
             styles: vec![],
-            transformed: vec![],
+            transforms: vec![],
         }
+    }
+
+    /// From the current group's coordinates to the document's.
+    pub fn transform(&self) -> AffineTransform {
+        self.transforms.last().copied().unwrap_or_else(AffineTransform::identity)
     }
 
     pub fn group_push(&mut self, attrs: &HashMap<String, svg::node::Value>) -> Result<()> {
         let mut style = Style::default();
-        let mut transformed = false;
+        let mut transform = self.transform();
 
         for (attr, val) in attrs {
             match attr.as_str() {
@@ -62,7 +109,7 @@ impl SvgContext {
                     style = Style::parse(val)?;
                 },
                 "transform" => {
-                    transformed = *val != "translate(0 0) scale(1 1)";
+                    transform = parse_transform(val)?.compose(&self.transform());
                 },
                 "class" => {},
                 attr => {
@@ -72,19 +119,15 @@ impl SvgContext {
         }
 
         self.styles.push(style);
-        self.transformed.push(transformed);
+        self.transforms.push(transform);
 
         Ok(())
     }
 
     pub fn group_pop(&mut self) -> Result<()> {
         assert!(self.styles.pop().is_some());
-        assert!(self.transformed.pop().is_some());
+        assert!(self.transforms.pop().is_some());
         Ok(())
-    }
-
-    pub fn is_transformed(&self) -> bool {
-        self.transformed.iter().any(|x| *x)
     }
 
     pub fn get_stroke_width(&self, element: &Style) -> Result<f64> {
@@ -141,6 +184,11 @@ impl PathBuilder {
             self.inner.0.push(self.get_position()? + p);
         }
         Ok(self)
+    }
+
+    pub fn transformed(mut self, transform: &AffineTransform) -> Self {
+        self.inner.affine_transform_mut(transform);
+        self
     }
 
     pub fn close(mut self) -> Result<Polygon> {
@@ -253,7 +301,18 @@ impl SvgPrimitives {
         self.lines = lines;
     }
 
-    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, style: &Style, resolution: f64) -> Result<()> {
+    /// `transform` maps the path into the document; strokes need it to scale uniformly.
+    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, style: &Style, transform: &AffineTransform, resolution: f64) -> Result<()> {
+        let scale = uniform_scale(transform);
+        let stroke_width = || -> Result<f64> {
+            let scale = scale.context("Strokes under a non-uniform scale or skew are not supported")?;
+            Ok(ctx.get_stroke_width(style)? * scale)
+        };
+
+        // Curves are flattened before the transform, so in finer steps where it magnifies
+        let magnification = (transform.a() * transform.e() - transform.b() * transform.d()).abs().sqrt();
+        let resolution = resolution / magnification.max(EPSILON);
+
         let mut builder = PathBuilder::new();
         let mut cubic_control: Option<Coord> = None;
         let mut quadratic_control: Option<Coord> = None;
@@ -385,19 +444,20 @@ impl SvgPrimitives {
                 },
                 &Close => {
                     ensure!(commands.next().is_none(), "Multiple subpaths are not supported");
-                    let polygon = builder.close()?;
+                    let polygon = builder.transformed(transform).close()?;
                     if ctx.is_filled(style) {
                         self.polygons.push(polygon);
                     } else {
                         let (exterior, _) = polygon.into_inner();
-                        self.loops.push((exterior, ctx.get_stroke_width(style).ok()));
+                        self.loops.push((exterior, stroke_width().ok()));
                     }
                     return Ok(());
                 },
             }
         }
 
-        let width = ctx.get_stroke_width(style)?;
+        let width = stroke_width()?;
+        let builder = builder.transformed(transform);
 
         if let Some(center) = builder.dot() {
             self.polygons.push(Circle::new(center, width / 2.0).into_polygon(resolution));
@@ -411,9 +471,18 @@ impl SvgPrimitives {
     }
 
     /// An unfilled circle is still a drill hole.
-    pub fn add_circle(&mut self, center: Coord, radius: f64, filled: bool, stroke_width: Option<f64>, resolution: f64) -> Result<()> {
+    /// Under a non-uniform scale or skew a circle is an ellipse, so it is only a shape.
+    pub fn add_circle(&mut self, center: Coord, radius: f64, filled: bool, stroke_width: Option<f64>, transform: &AffineTransform, resolution: f64) -> Result<()> {
         ensure!(radius > 0.0, "Circle radius should be greater than 0");
 
+        let Some(scale) = uniform_scale(transform) else {
+            ensure!(filled, "Unfilled circles under a non-uniform scale or skew are not supported");
+            let local = resolution / (transform.a() * transform.e() - transform.b() * transform.d()).abs().sqrt();
+            self.polygons.push(Circle::new(center, radius).into_polygon(local).affine_transform(transform));
+            return Ok(());
+        };
+
+        let (center, radius, stroke_width) = (transform.apply(center), radius * scale, stroke_width.map(|w| w * scale));
         let circle = Circle::new(center, radius);
         if filled {
             self.circles.push(circle);
@@ -469,6 +538,14 @@ impl SvgPrimitives {
 }
 
 
+/// From an element's coordinates to the document's.
+fn element_transform(ctx: &SvgContext, attrs: &HashMap<String, svg::node::Value>) -> Result<AffineTransform> {
+    Ok(match attrs.get("transform") {
+        Some(val) => parse_transform(val)?.compose(&ctx.transform()),
+        None => ctx.transform(),
+    })
+}
+
 pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
     let mut ctx = SvgContext::new();
     let mut shapes = SvgPrimitives::new();
@@ -499,13 +576,12 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
             /* Handle paths */
 
             Event::Tag(tag::Path, tag::Type::Empty, ref attrs) => {
-                ensure!(!ctx.is_transformed(), "transformed geometry is not supported");
-
                 let data = attrs.get("d").context("No 'd' on a path")?;
                 let data = path::Data::parse(data)?;
                 let style = attrs.get("style").map(|s| Style::parse(s)).transpose()?.unwrap_or_default();
+                let transform = element_transform(&ctx, attrs)?;
 
-                if let Err(err) = shapes.add_from_path(&ctx, data, &style, resolution) {
+                if let Err(err) = shapes.add_from_path(&ctx, data, &style, &transform, resolution) {
                     error!("Error processing {event:?}, skipping it:\n{err}");
                 }
             },
@@ -513,14 +589,13 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
             /* Handle circles */
 
             Event::Tag(tag::Circle, tag::Type::Empty, attrs) => {
-                ensure!(!ctx.is_transformed(), "transformed geometry is not supported");
-
+                let transform = element_transform(&ctx, &attrs)?;
                 let cx: f64 = attrs.get("cx").context("No 'cx' on circle")?.parse()?;
                 let cy: f64 = attrs.get("cy").context("No 'cy' on circle")?.parse()?;
                 let r: f64 = attrs.get("r").context("No 'r' on circle")?.parse()?;
                 let style = attrs.get("style").map(|s| Style::parse(s)).transpose()?.unwrap_or_default();
 
-                shapes.add_circle(Coord { x: cx, y: cy }, r, ctx.is_filled(&style), ctx.get_stroke_width(&style).ok(), resolution)?;
+                shapes.add_circle(Coord { x: cx, y: cy }, r, ctx.is_filled(&style), ctx.get_stroke_width(&style).ok(), &transform, resolution)?;
             },
 
             /* Handle parser errors */
@@ -560,11 +635,46 @@ mod tests {
         let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
         assert_eq!(shapes.lines.len(), 1);
 
-        let path = r#"<svg><g transform="rotate(90)"><path d="M0 0 L1 0"/></g></svg>"#;
-        assert!(process_svg(svg::read(path).unwrap(), 0.1).is_err());
+    }
 
-        let circle = r#"<svg><g transform="scale(-1 1)"><g><circle cx="0" cy="0" r="1"/></g></g></svg>"#;
-        assert!(process_svg(svg::read(circle).unwrap(), 0.1).is_err());
+    #[test]
+    fn transform_lists() {
+        let apply = |text: &str, x: f64, y: f64| {
+            let p = parse_transform(text).unwrap().apply(Coord { x, y });
+            ((p.x * 1e9).round() / 1e9 + 0.0, (p.y * 1e9).round() / 1e9 + 0.0)
+        };
+
+        assert_eq!(apply("translate(10 0) scale(2)", 1.0, 0.0), (12.0, 0.0));
+        assert_eq!(apply("scale(2),translate(10)", 1.0, 0.0), (22.0, 0.0));
+        assert_eq!(apply("rotate(90)", 1.0, 0.0), (0.0, 1.0));
+        assert_eq!(apply("rotate(180 5 5)", 0.0, 0.0), (10.0, 10.0));
+        assert_eq!(apply("matrix(1 0 0 -1 3 4)", 1.0, 1.0), (4.0, 3.0));
+        assert_eq!(apply("skewX(45)", 0.0, 1.0), (1.0, 1.0));
+        assert!(parse_transform("rotate(1 2)").is_err());
+        assert!(parse_transform("perspective(1)").is_err());
+    }
+
+    #[test]
+    fn transformed_geometry() {
+        let path = r#"<svg><g style="stroke-width:0.2" transform="translate(10 0)"><path transform="rotate(90)" d="M0 0 L1 0"/></g></svg>"#;
+        let shapes = process_svg(svg::read(path).unwrap(), 0.1).unwrap();
+        assert_eq!(shapes.lines[0].line().0, [Coord { x: 10.0, y: 0.0 }, Coord { x: 10.0, y: 1.0 }]);
+
+        // Stroke widths and circles scale with the transform
+        let circle = r#"<svg><g style="stroke-width:0.1" transform="scale(-2 2)"><g><circle cx="1" cy="0" r="1"/></g></g></svg>"#;
+        let shapes = process_svg(svg::read(circle).unwrap(), 0.1).unwrap();
+        let hole = shapes.holes().next().unwrap();
+        assert_eq!((hole.center, hole.radius), (Coord { x: -2.0, y: 0.0 }, 2.0));
+
+        // A circle squashed into an ellipse is a shape, not a hole
+        let ellipse = r#"<svg><g transform="scale(2 1)"><circle cx="0" cy="0" r="1"/></g></svg>"#;
+        let shapes = process_svg(svg::read(ellipse).unwrap(), 0.01).unwrap();
+        assert_eq!(shapes.holes().count(), 0);
+        assert!((shapes.polygons(0.01).unsigned_area() - 2.0 * PI).abs() < 0.01);
+
+        // A stroke would be squashed too
+        let stroke = r#"<svg><g style="stroke-width:0.1" transform="scale(2 1)"><path d="M0 0 L1 1"/></g></svg>"#;
+        assert!(process_svg(svg::read(stroke).unwrap(), 0.1).unwrap().lines.is_empty());
     }
 
     #[test]
@@ -598,7 +708,7 @@ mod tests {
 
         let line = |d| {
             let mut shapes = SvgPrimitives::new();
-            shapes.add_from_path(&ctx, path::Data::parse(d).unwrap(), &Style::default(), 0.1).unwrap();
+            shapes.add_from_path(&ctx, path::Data::parse(d).unwrap(), &Style::default(), &AffineTransform::identity(), 0.1).unwrap();
             shapes.lines.pop().unwrap()
         };
 
@@ -688,7 +798,7 @@ mod tests {
         let mut shapes = SvgPrimitives::new();
         let data = path::Data::parse("M0 0 L1 0 L1 1 Z M2 2 L3 2 L3 3 Z").unwrap();
 
-        assert!(shapes.add_from_path(&SvgContext::new(), data, &Style::default(), 0.1).is_err());
+        assert!(shapes.add_from_path(&SvgContext::new(), data, &Style::default(), &AffineTransform::identity(), 0.1).is_err());
         assert!(shapes.polygons.is_empty());
     }
 
