@@ -89,7 +89,7 @@ fn make_gcode_boring(config: &SharedFabConfig, data: &FabHoleData, depth_per_tur
 
     let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
 
-    gcode.spindle_start_ccwise();
+    gcode.spindle_start_cwise();
 
     let mut now = Coord { x: 0.0, y: 0.0 };
     while !holes.is_empty() {
@@ -151,6 +151,14 @@ mod tests {
     fn boring_turns() {
         assert!(bore(1.2).contains(" P5"));
         assert!(bore(0.2).contains(" P1"));
+    }
+
+    #[test]
+    fn boring_spindle() {
+        // A right-hand end mill cuts with M3, and G3 inside a hole is then climb milling
+        let gcode = bore(1.2);
+        assert!(gcode.lines().any(|l| l == "M3"));
+        assert!(gcode.lines().any(|l| l.starts_with("G3 ")));
     }
 
     #[test]

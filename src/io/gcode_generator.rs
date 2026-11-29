@@ -55,12 +55,6 @@ impl GCodeGenerator {
         self.state = SpinningDisengaged;
     }
 
-    pub fn spindle_start_ccwise(&mut self) {
-        always_assert_eq!(self.state, Stopped);
-        self.actions.push(format!("M4"));
-        self.state = SpinningDisengaged;
-    }
-
     pub fn spindle_stop(&mut self) {
         always_assert_eq!(self.state, SpinningDisengaged);
         self.actions.push(format!("M5"));
