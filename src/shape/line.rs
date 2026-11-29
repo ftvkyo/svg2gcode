@@ -1,9 +1,7 @@
-use std::slice::Windows;
+use geo::{algorithm::buffer::{BufferStyle, LineCap, LineJoin}, Area, Buffer, Euclidean, Length, LineString, Polygon, Vector2DOps};
+use log::warn;
 
-use geo::{line_intersection::line_intersection, Centroid, Coord, Euclidean, Length, Line, LineIntersection, LineString, Polygon, Vector2DOps};
-use log::{debug, warn};
-
-use super::{IntoPolygon, LineExt, EPSILON};
+use super::{IntoPolygon, EPSILON};
 
 
 #[derive(Clone, Debug)]
@@ -73,7 +71,7 @@ impl ThickLineString {
 impl IntoPolygon for ThickLineString {
     fn into_polygon(self, resolution: f64) -> Polygon {
         let Self {
-            mut inner,
+            inner,
             thickness,
         } = self;
 
@@ -82,53 +80,27 @@ impl IntoPolygon for ThickLineString {
             return Polygon::new(inner, vec![]);
         }
 
-        let offset = thickness / 2.0;
+        let radius = thickness / 2.0;
+        let ratio = resolution / radius;
+        let style = BufferStyle::new(radius)
+            .line_join(LineJoin::Round(ratio))
+            .line_cap(LineCap::Round(ratio));
 
-        let add_cap = |boundary: &mut Vec<Coord>, points: &[Coord]| {
-            let p0 = points[0];
-            let p1 = points[1];
+        let mut polygons = inner.buffer_with_style(style).0;
 
-            let line_first = Line::new(p0, p1).shift_right(offset);
-            let line_last = Line::new(p1, p0).shift_right(offset);
-
-            debug!("Adding cap between {line_first:?} and {line_last:?}");
-
-            boundary.extend(line_last.find_arc(&line_first, p0, resolution));
-        };
-
-        let add_side = |boundary: &mut Vec<Coord>, mut w: Windows<'_, Coord>| {
-            while let Some([a, b, c]) = w.next() {
-                let line1 = Line::new(*a, *b).shift_right(offset);
-                let line2 = Line::new(*b, *c).shift_right(offset);
-
-                debug!("Adding connection between {line1:?} and {line2:?}");
-
-                let int = line_intersection(line1, line2);
-                match int {
-                    Some(LineIntersection::SinglePoint { intersection, .. }) => boundary.push(intersection),
-                    Some(LineIntersection::Collinear { intersection }) => boundary.push(intersection.centroid().0),
-                    None => boundary.extend(line1.find_arc(&line2, *b, resolution)),
-                }
-            }
-        };
-
-        let mut boundary: Vec<Coord> = vec![];
-
-        add_cap(&mut boundary, &inner.0);
-        add_side(&mut boundary, inner.0.windows(3));
-
-        inner.0.reverse();
-        add_cap(&mut boundary, &inner.0);
-        add_side(&mut boundary, inner.0.windows(3));
-
-        Polygon::new(LineString::new(boundary), vec![])
+        // The buffer can leave zero-area slivers where segments of very different lengths meet
+        polygons.retain(|p| p.unsigned_area() > EPSILON);
+        assert_eq!(polygons.len(), 1);
+        polygons.pop().unwrap()
     }
 }
 
 
 #[cfg(test)]
 mod tests {
-    use geo::line_string;
+    use std::f64::consts::PI;
+
+    use geo::{line_string, Coord};
 
     use crate::tests::init_test_logger;
 
@@ -145,19 +117,33 @@ fn thick_line_vertices() {
     ], 0.02);
     let p1: Polygon = l1.into_polygon(0.1);
 
-    let coords: Vec<_> = p1.exterior().coords().collect();
-
-    assert_eq!(coords.len(), 5, "Got {coords:?}");
     assert_eq!(p1.interiors().len(), 0);
 
     let lines: Vec<_> = p1.exterior().lines().collect();
+    let contains = |start: Coord, end: Coord| {
+        lines.iter().any(|l| (l.start - start).magnitude() < EPSILON && (l.end - end).magnitude() < EPSILON)
+    };
 
     // Two vertical lines
-    assert!(lines.contains(&Line { start: Coord { x: 0.01, y: 0.0 }, end: Coord { x: 0.01, y: 1.0 } }));
-    assert!(lines.contains(&Line { start: Coord { x: -0.01, y: 1.0 }, end: Coord { x: -0.01, y: 0.0 } }));
+    assert!(contains(Coord { x: 0.01, y: 0.0 }, Coord { x: 0.01, y: 1.0 }), "Got {lines:?}");
+    assert!(contains(Coord { x: -0.01, y: 1.0 }, Coord { x: -0.01, y: 0.0 }), "Got {lines:?}");
 
-    // Two horizontal lines that form the caps at this resolution
-    assert!(lines.contains(&Line { start: Coord { x: 0.01, y: 1.0 }, end: Coord { x: -0.01, y: 1.0 } }));
-    assert!(lines.contains(&Line { start: Coord { x: -0.01, y: 0.0 }, end: Coord { x: 0.01, y: 0.0 } }));
+    let area = p1.unsigned_area();
+    assert!((area - (0.02 + PI * 0.01 * 0.01)).abs() < 1e-4, "Got {area}");
+}
+
+#[test]
+fn thick_line_into_arc() {
+    init_test_logger();
+
+    // From the Edge.Cuts of diepala/cantor
+    let from = Coord { x: 179.81, y: 137.01 };
+    let to = Coord { x: 141.84, y: 129.87 };
+
+    let mut points = vec![Coord { x: 187.5139, y: 140.6915 }, from];
+    points.extend(crate::shape::flatten_arc(from, to, 71.4521, 71.4521, 0.0, false, false, 0.1));
+
+    let p = ThickLineString::new(LineString::new(points), 0.1).into_polygon(0.1);
+    assert!(p.unsigned_area() > 4.7);
 }
 }
