@@ -1,4 +1,4 @@
-use std::iter::once;
+use std::{collections::HashMap, iter::once, ops::RangeInclusive};
 
 use anyhow::{bail, ensure, Context, Result};
 use geo::{unary_union, AffineOps, AffineTransform, Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
@@ -646,76 +646,189 @@ fn element_transform(ctx: &SvgContext, attrs: &Attributes) -> Result<AffineTrans
     })
 }
 
-pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
-    let mut ctx = SvgContext::new();
-    let mut shapes = SvgPrimitives::new();
+/// The index of the event that ends the element starting at `start`.
+fn element_end(events: &[Event], start: usize) -> Result<usize> {
+    if !matches!(events[start], Event::Tag(_, tag::Type::Start, _)) {
+        return Ok(start);
+    }
 
-    for event in parser {
+    let mut depth = 0;
+    for (i, event) in events.iter().enumerate().skip(start) {
         match event {
-
-            /* Ignore some events */
-
-            | Event::Instruction(..)
-            | Event::Declaration(..)
-            | Event::Text(..)
-            | Event::Comment(..)
-            | Event::Tag(tag::SVG, ..)
-            | Event::Tag(tag::Description, ..)
-            | Event::Tag(tag::Text, ..)
-            | Event::Tag(tag::Title, ..) => {},
-
-            /* Handle group opening and closing */
-
-            Event::Tag(tag::Group, tag::Type::Start, attrs) => {
-                ctx.group_push(&attrs)?;
-            },
-            Event::Tag(tag::Group, tag::Type::End, ..) => {
-                ctx.group_pop()?;
-            }
-
-            /* Handle paths */
-
-            Event::Tag(name @ (tag::Path | tag::Rectangle | tag::Ellipse | tag::Line | tag::Polyline | tag::Polygon), tag::Type::Empty, ref attrs) => {
-                let data = match name {
-                    tag::Path => attrs.get("d").context("No 'd' on a path")?.to_string(),
-                    name => shape_path(name, attrs)?,
-                };
-                let data = path::Data::parse(&data)?;
-                let style = Style::from_attrs(attrs)?;
-                let transform = element_transform(&ctx, attrs)?;
-
-                if let Err(err) = shapes.add_from_path(&ctx, data, &style, &transform, resolution) {
-                    error!("Error processing {event:?}, skipping it:\n{err}");
+            Event::Tag(_, tag::Type::Start, _) => depth += 1,
+            Event::Tag(_, tag::Type::End, _) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(i);
                 }
             },
-
-            /* Handle circles */
-
-            Event::Tag(tag::Circle, tag::Type::Empty, attrs) => {
-                let transform = element_transform(&ctx, &attrs)?;
-                let cx: f64 = attrs.get("cx").context("No 'cx' on circle")?.parse()?;
-                let cy: f64 = attrs.get("cy").context("No 'cy' on circle")?.parse()?;
-                let r: f64 = attrs.get("r").context("No 'r' on circle")?.parse()?;
-                let style = Style::from_attrs(&attrs)?;
-
-                shapes.add_circle(Coord { x: cx, y: cy }, r, ctx.is_filled(&style), ctx.get_stroke_width(&style).ok(), &transform, resolution)?;
-            },
-
-            /* Handle parser errors */
-
-            Event::Error(err) => {
-                bail!("Failed to parse the SVG: {err}");
-            },
-
-            /* Everything else is not supported */
-
-            event => {
-                warn!("Unsupported event {event:?}");
-            }
+            _ => {},
         }
     }
 
-    Ok(shapes)
+    bail!("An element is not closed")
+}
+
+/// Reads a document's events, following `<use>` into the elements it references.
+struct Reader<'a, 'l> {
+    events: &'a [Event<'l>],
+    /// The events of each element with an `id`.
+    ids: HashMap<String, RangeInclusive<usize>>,
+    /// The elements `<use>` is reading, to catch it referring back to itself.
+    using: Vec<String>,
+    ctx: SvgContext,
+    shapes: SvgPrimitives,
+    resolution: f64,
+}
+
+impl Reader<'_, '_> {
+    fn read(&mut self, range: RangeInclusive<usize>) -> Result<()> {
+        let events = self.events;
+        let resolution = self.resolution;
+
+        let mut i = *range.start();
+        while i <= *range.end() {
+            match &events[i] {
+
+                /* Ignore some events */
+
+                | Event::Instruction(..)
+                | Event::Declaration(..)
+                | Event::Text(..)
+                | Event::Comment(..)
+                | Event::Tag(tag::SVG, ..)
+                | Event::Tag(tag::Description, ..)
+                | Event::Tag(tag::Text, ..)
+                | Event::Tag(tag::Title, ..)
+                | Event::Tag(tag::Definitions | tag::Symbol, tag::Type::Empty, ..) => {},
+
+                /* Skip what is only drawn through <use> */
+
+                Event::Tag(tag::Definitions | tag::Symbol, tag::Type::Start, ..) => {
+                    i = element_end(events, i)?;
+                },
+
+                Event::Tag(tag::Use, tag::Type::Empty, attrs) => {
+                    self.use_element(attrs)?;
+                },
+
+                /* Handle group opening and closing */
+
+                Event::Tag(tag::Group, tag::Type::Start, attrs) => {
+                    self.ctx.group_push(attrs)?;
+                },
+                Event::Tag(tag::Group, tag::Type::End, ..) => {
+                    self.ctx.group_pop()?;
+                }
+
+                /* Handle paths */
+
+                event @ Event::Tag(name @ (tag::Path | tag::Rectangle | tag::Ellipse | tag::Line | tag::Polyline | tag::Polygon), tag::Type::Empty, attrs) => {
+                    let data = match *name {
+                        tag::Path => attrs.get("d").context("No 'd' on a path")?.to_string(),
+                        name => shape_path(name, attrs)?,
+                    };
+                    let data = path::Data::parse(&data)?;
+                    let style = Style::from_attrs(attrs)?;
+                    let transform = element_transform(&self.ctx, attrs)?;
+
+                    if let Err(err) = self.shapes.add_from_path(&self.ctx, data, &style, &transform, resolution) {
+                        error!("Error processing {event:?}, skipping it:\n{err}");
+                    }
+                },
+
+                /* Handle circles */
+
+                Event::Tag(tag::Circle, tag::Type::Empty, attrs) => {
+                    let transform = element_transform(&self.ctx, attrs)?;
+                    let cx = number(attrs, "cx")?.unwrap_or(0.0);
+                    let cy = number(attrs, "cy")?.unwrap_or(0.0);
+                    let r = number(attrs, "r")?.context("No 'r' on circle")?;
+                    let style = Style::from_attrs(attrs)?;
+
+                    self.shapes.add_circle(Coord { x: cx, y: cy }, r, self.ctx.is_filled(&style), self.ctx.get_stroke_width(&style).ok(), &transform, resolution)?;
+                },
+
+                /* Handle parser errors */
+
+                Event::Error(err) => {
+                    bail!("Failed to parse the SVG: {err}");
+                },
+
+                /* Everything else is not supported */
+
+                event => {
+                    warn!("Unsupported event {event:?}");
+                }
+            }
+
+            i += 1;
+        }
+
+        Ok(())
+    }
+
+    /// Draws the referenced element as a group moved by `x` and `y`, styled and transformed like the `<use>`.
+    fn use_element(&mut self, attrs: &Attributes) -> Result<()> {
+        let href = attrs.get("href").or_else(|| attrs.get("xlink:href")).context("No 'href' on use")?;
+        let id = href.strip_prefix('#').with_context(|| format!("Only references within the document are supported, not {href:?}"))?.to_string();
+        let range = self.ids.get(&id).with_context(|| format!("No element with id {id:?}"))?.clone();
+        ensure!(!self.using.contains(&id), "<use> of {id:?} refers back to itself");
+
+        let mut group = Attributes::new();
+        for (key, val) in attrs {
+            if !matches!(key.as_str(), "href" | "xlink:href" | "x" | "y" | "width" | "height") {
+                group.insert(key.clone(), val.clone());
+            }
+        }
+        let (x, y) = (number(attrs, "x")?.unwrap_or(0.0), number(attrs, "y")?.unwrap_or(0.0));
+        let transform = attrs.get("transform").map_or(String::new(), |t| t.to_string());
+        group.insert("transform".into(), format!("{transform} translate({x} {y})").into());
+
+        // A symbol draws its content, never itself
+        let range = match &self.events[*range.start()] {
+            Event::Tag(tag::Symbol, _, symbol) => {
+                if symbol.contains_key("viewBox") {
+                    warn!("The viewBox of symbol {id:?} is ignored");
+                }
+                (range.start() + 1)..=(range.end() - 1)
+            },
+            _ => range,
+        };
+
+        self.ctx.group_push(&group)?;
+        self.using.push(id);
+        self.read(range)?;
+        self.using.pop();
+        self.ctx.group_pop()
+    }
+}
+
+pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
+    let events: Vec<_> = parser.collect();
+
+    let mut ids = HashMap::new();
+    for (i, event) in events.iter().enumerate() {
+        if let Event::Tag(_, tag::Type::Start | tag::Type::Empty, attrs) = event
+            && let Some(id) = attrs.get("id") {
+            ids.insert(id.to_string(), i..=element_end(&events, i)?);
+        }
+    }
+
+    let mut reader = Reader {
+        events: &events,
+        ids,
+        using: vec![],
+        ctx: SvgContext::new(),
+        shapes: SvgPrimitives::new(),
+        resolution,
+    };
+
+    if !events.is_empty() {
+        reader.read(0..=events.len() - 1)?;
+    }
+
+    Ok(reader.shapes)
 }
 
 
@@ -807,6 +920,28 @@ mod tests {
         let line = 10.0 * 0.1 + PI * 0.05 * 0.05;
         assert!((area(r#"<line x1="0" y1="0" x2="10" y2="0"/>"#) - line).abs() < 1e-3);
         assert!((area(r#"<polyline points="0 0 5 0 10 0"/>"#) - line).abs() < 1e-3);
+    }
+
+    #[test]
+    fn use_elements() {
+        let area = |body: &str| {
+            let text = format!(r##"<svg><defs><rect id="pad" width="2" height="1"/></defs>
+                <symbol id="pair"><use href="#pad"/><use href="#pad" x="3"/></symbol>{body}</svg>"##);
+            process_svg(svg::read(&text).unwrap(), 0.1).map(|s| s.polygons(0.1).unsigned_area())
+        };
+
+        // Definitions draw nothing by themselves
+        assert_eq!(area("").unwrap(), 0.0);
+        assert!((area(r##"<use href="#pair" transform="scale(2)"/><use xlink:href="#pad" y="5"/>"##).unwrap() - 18.0).abs() < 1e-9);
+
+        // Where a <use> lands
+        let text = r##"<svg><circle id="c" r="1"/><use href="#c" x="5" transform="translate(0 2)"/></svg>"##;
+        let holes: Vec<_> = process_svg(svg::read(text).unwrap(), 0.1).unwrap().holes().map(|h| h.center).collect();
+        assert_eq!(holes, [Coord { x: 0.0, y: 0.0 }, Coord { x: 5.0, y: 2.0 }]);
+
+        assert!(area(r##"<use href="#nothing"/>"##).is_err());
+        let cycle = r##"<svg><g id="a"><use href="#a"/></g></svg>"##;
+        assert!(process_svg(svg::read(cycle).unwrap(), 0.1).is_err());
     }
 
     #[test]
