@@ -47,6 +47,11 @@ pub enum JobKind {
         depth: f64,
         /// Gap between the copper and the cut at the surface.
         clearance: f64,
+        /// Width to clear around the copper, one pass wide by default.
+        width: Option<f64>,
+        /// Run the innermost pass again the other way, to clean the copper's edge.
+        #[serde(default)]
+        deburr: bool,
     },
     Cut {
         depth: f64,

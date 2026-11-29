@@ -59,6 +59,8 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
     let job = JobKind::Isolate {
         depth: 0.0,
         clearance: offset.unwrap_or(0.0),
+        width: None,
+        deburr: false,
     };
 
     let tool = ToolConfig {

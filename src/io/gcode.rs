@@ -13,36 +13,37 @@ fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) 
 }
 
 
-fn make_gcode_contours(config: &MachineConfig, data: &FabContourData, speeds: Speeds) -> String {
-    let mut contours: Vec<_> = data.contours.iter().collect();
-
+fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds: Speeds) -> String {
     let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
 
     gcode.spindle_start_cwise(config.spinup);
 
     let mut now = Coord { x: 0.0, y: 0.0 };
-    while !contours.is_empty() {
-        let (ci, vi) = find_next_contour(&contours, now);
-        let contour = contours.remove(ci);
+    for data in rings {
+        let mut contours: Vec<_> = data.contours.iter().collect();
+        while !contours.is_empty() {
+            let (ci, vi) = find_next_contour(&contours, now);
+            let contour = contours.remove(ci);
 
-        assert!(contour.is_closed());
+            assert!(contour.is_closed());
 
-        let len = contour.0.len();
-        let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).collect();
-        now = *ring[0];
+            let len = contour.0.len();
+            let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).collect();
+            now = *ring[0];
 
-        gcode.rapid(now.x, now.y);
-        gcode.engage();
+            gcode.rapid(now.x, now.y);
+            gcode.engage();
 
-        for &depth in &data.depths {
-            gcode.move_z(-depth);
+            for &depth in &data.depths {
+                gcode.move_z(-depth);
 
-            for p in &ring[1..] {
-                gcode.move_xy(p.x, p.y);
+                for p in &ring[1..] {
+                    gcode.move_xy(p.x, p.y);
+                }
             }
-        }
 
-        gcode.disengage();
+            gcode.disengage();
+        }
     }
 
     gcode.spindle_stop();
@@ -121,8 +122,8 @@ fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn:
 pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
     let speeds = fd.speeds;
     match &fd.operation {
-        | FabOperation::Engrave(data)
-        | FabOperation::Cut(data) => make_gcode_contours(config, data, speeds),
+        FabOperation::Engrave(rings) => make_gcode_contours(config, rings, speeds),
+        FabOperation::Cut(data) => make_gcode_contours(config, std::slice::from_ref(data), speeds),
 
         FabOperation::Drilling(data) => make_gcode_drilling(config, data, speeds),
 
@@ -173,7 +174,7 @@ mod tests {
     fn contour_passes() {
         let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
         let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5, 0.75] };
-        let gcode = make_gcode_contours(&CONFIG, &data, SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
 
         let count = |line| gcode.lines().filter(|&l| l == line).count();
         assert_eq!(count("G0 Z0.5000"), 1);
@@ -186,7 +187,7 @@ mod tests {
     fn plunge_feed() {
         let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
         let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5] };
-        let gcode = make_gcode_contours(&CONFIG, &data, SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
 
         let feeds: Vec<_> = gcode.lines().filter_map(|l| l.split_once(" F").map(|(_, f)| f)).collect();
         assert_eq!(feeds, ["100", "50", "100", "50", "100"]);
@@ -197,7 +198,7 @@ mod tests {
         let near = LineString::from(vec![(11.0, 11.0), (10.0, 11.0), (10.0, 10.0), (11.0, 10.0), (11.0, 11.0)]);
         let far = LineString::from(vec![(20.0, 20.0), (21.0, 20.0), (21.0, 21.0), (20.0, 21.0), (20.0, 20.0)]);
         let data = FabContourData { contours: vec![far, near], depths: vec![0.25] };
-        let gcode = make_gcode_contours(&CONFIG, &data, SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
 
         let rapid = gcode.lines().find(|l| l.starts_with("G0 X")).unwrap();
         assert_eq!(rapid, "G0 X10.0000 Y10.0000");

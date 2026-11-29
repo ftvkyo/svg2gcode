@@ -27,14 +27,25 @@ pub struct FabContourData {
 
 impl FabContourData {
     pub fn new(polygons: MultiPolygon, depths: Vec<f64>, offset: f64, resolution: f64) -> Self {
-        // unary_union sums windings, so oppositely wound copies of a shape would cancel out
-        let polygons_united = unary_union(&polygons.orient(Direction::Default));
+        Self::rings(polygons, depths, &[offset], resolution).remove(0)
+    }
 
+    /// Contours around the union of `polygons` at each of `offsets`.
+    pub fn rings(polygons: MultiPolygon, depths: Vec<f64>, offsets: &[f64], resolution: f64) -> Vec<Self> {
+        // unary_union sums windings, so oppositely wound copies of a shape would cancel out
+        let united = unary_union(&polygons.orient(Direction::Default));
+
+        offsets.iter()
+            .map(|&offset| Self::around(&united, depths.clone(), offset, resolution))
+            .collect()
+    }
+
+    fn around(united: &MultiPolygon, depths: Vec<f64>, offset: f64, resolution: f64) -> Self {
         let polygons_united = if offset > 0.0 {
             let style = BufferStyle::new(offset).line_join(LineJoin::Round(resolution / offset));
-            polygons_united.buffer_with_style(style)
+            united.buffer_with_style(style)
         } else {
-            polygons_united
+            united.clone()
         };
 
         // Exteriors clockwise and interiors counter-clockwise: climb milling with M3
@@ -55,6 +66,14 @@ impl FabContourData {
         Self {
             contours,
             depths,
+        }
+    }
+
+    /// The same contours, run the other way.
+    pub fn reversed(&self) -> Self {
+        Self {
+            contours: self.contours.iter().map(|c| c.0.iter().rev().copied().collect()).collect(),
+            depths: self.depths.clone(),
         }
     }
 }
@@ -88,7 +107,8 @@ impl FabHoleData {
 
 #[derive(Debug)]
 pub enum FabOperation {
-    Engrave(FabContourData),
+    /// Rings milled one after another.
+    Engrave(Vec<FabContourData>),
     Cut(FabContourData),
     Drilling(FabHoleData),
     Boring {
@@ -99,8 +119,13 @@ pub enum FabOperation {
 }
 
 impl FabOperation {
-    pub fn engrave_with_offset(polygons: MultiPolygon, depth: f64, offset: f64, resolution: f64) -> Self {
-        Self::Engrave(FabContourData::new(polygons, vec![depth], offset, resolution))
+    /// Innermost ring first, then the innermost ring again the other way if `deburr`.
+    pub fn isolate(polygons: MultiPolygon, depth: f64, offsets: &[f64], deburr: bool, resolution: f64) -> Self {
+        let mut rings = FabContourData::rings(polygons, vec![depth], offsets, resolution);
+        if deburr {
+            rings.push(rings[0].reversed());
+        }
+        Self::Engrave(rings)
     }
 
     pub fn cut(polygons: MultiPolygon, depth: f64, depth_per_pass: f64, bit_radius: f64, resolution: f64) -> Self {
@@ -128,6 +153,19 @@ impl FabOperation {
     }
 }
 
+/// Offsets of the tool's centre for isolation rings that overlap by half the cut until they clear `width`.
+fn isolation_offsets(clearance: f64, radius: f64, width: Option<f64>) -> Result<Vec<f64>> {
+    let passes = match width {
+        Some(width) => {
+            ensure!(radius > 0.0, "A tool that cuts no width cannot isolate {width} wide");
+            ((width - 2.0 * radius) / radius - EPSILON).ceil().max(0.0) as usize + 1
+        },
+        None => 1,
+    };
+
+    Ok((1..=passes).map(|k| clearance + radius * k as f64).collect())
+}
+
 pub fn hole_filter(hole: &Hole, diameter_min: Option<f64>, diameter_max: Option<f64>) -> bool {
     let diameter = hole.radius * 2.0;
     diameter_min.is_none_or(|min| diameter >= min) && diameter_max.is_none_or(|max| diameter <= max)
@@ -153,11 +191,13 @@ impl FabData {
         let is_drill = matches!(tool.shape, ToolShape::Drill { .. });
 
         let operation = match *job {
-            Isolate { depth, clearance } => {
+            Isolate { depth, clearance, width, deburr } => {
                 ensure!(!is_drill, "Unsupported tool shape for isolating: {:?}", tool.shape);
 
+                let offsets = isolation_offsets(clearance, tool.shape.radius(depth), width)?;
+
                 let polygons = primitives.polygons(config.resolution);
-                FabOperation::engrave_with_offset(polygons, depth, clearance + tool.shape.radius(depth), config.resolution)
+                FabOperation::isolate(polygons, depth, &offsets, deburr, config.resolution)
             },
             Cut { depth, step } => {
                 ensure!(!is_drill, "Unsupported tool shape for cutting: {:?}", tool.shape);
@@ -256,6 +296,29 @@ mod tests {
 
         assert!(exterior.is_cw());
         assert!(interior.is_ccw());
+    }
+
+    #[test]
+    fn isolation_passes() {
+        assert_eq!(isolation_offsets(0.1, 0.1, None).unwrap(), [0.2]);
+        assert_eq!(isolation_offsets(0.1, 0.1, Some(0.2)).unwrap(), [0.2]);
+        assert_eq!(isolation_offsets(0.1, 0.1, Some(0.3)).unwrap().len(), 2);
+        assert_eq!(isolation_offsets(0.1, 0.1, Some(0.5)).unwrap().len(), 4);
+        assert!(isolation_offsets(0.1, 0.0, Some(0.5)).is_err());
+    }
+
+    #[test]
+    fn isolation_deburr() {
+        let polygons = MultiPolygon::new(vec![polygon![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 1.0, y: 1.0), (x: 0.0, y: 1.0)]]);
+
+        let FabOperation::Engrave(rings) = FabOperation::isolate(polygons, 0.1, &[0.2, 0.3], true, 0.1) else {
+            unreachable!();
+        };
+
+        assert_eq!(rings.len(), 3);
+        assert!(rings[0].contours[0].is_cw());
+        assert!(rings[2].contours[0].is_ccw());
+        assert_eq!(rings[0].contours[0].0.len(), rings[2].contours[0].0.len());
     }
 
     #[test]

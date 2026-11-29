@@ -58,7 +58,7 @@ fn make_svg_path(mut points: impl Iterator<Item = Point>, view_box: &mut ViewBox
         .set("vector-effect", "non-scaling-stroke")
 }
 
-fn make_svg_paths(contours: &Vec<LineString>, fill: &str, stroke: &str, view_box: &mut ViewBox) -> element::Group {
+fn make_svg_paths<'a>(contours: impl IntoIterator<Item = &'a LineString>, fill: &str, stroke: &str, view_box: &mut ViewBox) -> element::Group {
     let mut g_contours = element::Group::new()
         .set("fill", fill)
         .set("stroke", stroke)
@@ -95,7 +95,7 @@ pub fn make_svg(fds: &Vec<FabData>) -> Document {
 
     for data in fds {
         let g = match &data.operation {
-            FabOperation::Engrave(FabContourData { contours, .. }) => make_svg_paths(contours, "none", "#4774AAFF", &mut view_box),
+            FabOperation::Engrave(rings) => make_svg_paths(rings.iter().flat_map(|r| &r.contours), "none", "#4774AAFF", &mut view_box),
             FabOperation::Cut(FabContourData { contours, .. }) => make_svg_paths(contours, "#4774AA22", "red", &mut view_box),
             FabOperation::Drilling(FabHoleData { holes, .. }) => make_svg_holes(holes, "#329544FF", &mut view_box),
             FabOperation::Boring { data: FabHoleData { holes, .. }, .. } => make_svg_holes(holes, "#893566FF", &mut view_box),

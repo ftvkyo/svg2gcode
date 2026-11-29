@@ -1,4 +1,4 @@
-tour cryptodancer-Edge_Cuts.svg v Isolate { depth: 0.0, clearance: 0.0 }
+tour cryptodancer-Edge_Cuts.svg v Isolate { depth: 0.0, clearance: 0.0, width: None, deburr: false }
   feed 240 rpm 12000
   rapid 20.028
   plunges 2
@@ -607,7 +607,7 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 95.373 53.687 0.400
   bore 98.504 41.999 0.615
   bore 99.633 57.106 0.400
-copper-bottom cryptodancer-B_Cu.svg v Isolate { depth: 0.1, clearance: 0.12 }
+copper-bottom cryptodancer-B_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: None, deburr: false }
   feed 240 rpm 12000
   rapid 1489.769
   plunges 154
