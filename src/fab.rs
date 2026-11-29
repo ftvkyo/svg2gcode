@@ -1,5 +1,5 @@
-use anyhow::{ensure, Result};
-use geo::{algorithm::{buffer::{BufferStyle, LineJoin}, orient::Direction}, unary_union, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
+use anyhow::{bail, ensure, Result};
+use geo::{algorithm::{buffer::{BufferStyle, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
 use log::debug;
 
 use crate::{config::{JobKind, MachineConfig, ToolConfig}, io::svg_input::SvgPrimitives, shape::EPSILON};
@@ -178,6 +178,16 @@ pub struct Speeds {
     pub rpm: f64,
 }
 
+impl Speeds {
+    pub fn of(tool: &ToolConfig) -> Self {
+        Self {
+            feed: tool.feed,
+            plunge: tool.plunge.unwrap_or(tool.feed),
+            rpm: tool.rpm,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct FabData {
     pub speeds: Speeds,
@@ -216,6 +226,7 @@ impl FabData {
 
                 FabOperation::drill(holes, depth)
             },
+            Pins { .. } => bail!("Pins are made in the board's frame, not from an SVG"),
             Bore { depth, step, diameter_min, diameter_max } => {
                 ensure!(matches!(tool.shape, ToolShape::Square { .. }), "Unsupported tool shape for boring: {:?}", tool.shape);
                 let bit_radius = tool.shape.radius(depth);
@@ -235,13 +246,31 @@ impl FabData {
         };
 
         Ok(FabData {
-            speeds: Speeds {
-                feed: tool.feed,
-                plunge: tool.plunge.unwrap_or(tool.feed),
-                rpm: tool.rpm,
-            },
+            speeds: Speeds::of(tool),
             operation,
         })
+    }
+
+    /// Moves everything by `transform`, keeping the direction contours are milled in.
+    pub fn transform(&mut self, transform: &AffineTransform) {
+        let mirrors = transform.a() * transform.e() - transform.b() * transform.d() < 0.0;
+
+        let contours = |data: &mut FabContourData| for contour in &mut data.contours {
+            contour.affine_transform_mut(transform);
+            if mirrors {
+                contour.0.reverse();
+            }
+        };
+
+        let holes = |data: &mut FabHoleData| for hole in &mut data.holes {
+            hole.center = transform.apply(hole.center);
+        };
+
+        match &mut self.operation {
+            FabOperation::Engrave(rings) => rings.iter_mut().for_each(contours),
+            FabOperation::Cut(data) => contours(data),
+            FabOperation::Drilling(data) | FabOperation::Boring { data, .. } => holes(data),
+        }
     }
 }
 

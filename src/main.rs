@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 use clap::{Parser, Subcommand};
 use log::{error, info};
 
-use svg2gcode::{check::check, config::FabConfig, fab::FabData, io::{gcode::make_gcode, svg_input::process_svg, svg_output::make_svg}};
+use svg2gcode::{check::check, config::FabConfig, fab::FabData, io::{gcode::make_gcode, svg_output::make_svg}, job};
 
 
 #[derive(Parser)]
@@ -67,20 +67,16 @@ fn generate(path: &Path) -> Result<()> {
     }
     ensure!(config.outdir.is_dir(), "{:?} should be a directory", config.outdir);
 
-    let name = config.name;
+    let name = &config.name;
 
     let mut fds: Vec<FabData> = Vec::with_capacity(config.jobs.len());
+
+    let frame = job::frame(&config)?;
 
     for job in &config.jobs {
         let job_name = &job.name;
 
-        let mut content = String::new();
-        let parser = svg::open(&job.input, &mut content)?;
-        let primitives = process_svg(parser, config.machine.resolution)?;
-
-        info!("Job {job_name} - processed the SVG");
-
-        let fd = FabData::new(&config.machine, &job.kind, &config.tools[&job.tool], primitives)?;
+        let fd = job::make(&config, frame.as_ref(), job)?;
 
         info!("Job {job_name} - generated the fabdata");
 

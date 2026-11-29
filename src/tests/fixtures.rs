@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use geo::{Area, Coord, LineString, Polygon, Vector2DOps};
 
 use super::*;
-use crate::{check::check, config::FabConfig, io::gcode::make_gcode};
+use crate::{check::check, config::FabConfig, io::gcode::make_gcode, job};
 
 
 /// What a job's G-code does, independent of the order and the formatting of its moves.
@@ -180,14 +180,14 @@ fn check_board(board: &str) -> Result<()> {
     let mut summary = String::new();
     let mut fds = vec![];
 
-    for job in &config.jobs {
-        let input = job.input.file_name().unwrap().to_string_lossy().into_owned();
-        writeln!(summary, "{} {input} {} {:?}", job.name, job.tool, job.kind)?;
+    let frame = job::frame(&config)?;
 
-        let mut content = String::new();
-        let parser = svg::open(&job.input, &mut content)?;
-        let primitives = process_svg(parser, config.machine.resolution)?;
-        let fd = FabData::new(&config.machine, &job.kind, &config.tools[&job.tool], primitives)?;
+    for job in &config.jobs {
+        let input = job.input.as_ref().map_or("-".into(), |i| i.file_name().unwrap().to_string_lossy().into_owned());
+        let side = if config.board.is_some() { format!(" {:?}", job.side()) } else { String::new() };
+        writeln!(summary, "{} {input} {}{side} {:?}", job.name, job.tool, job.kind)?;
+
+        let fd = job::make(&config, frame.as_ref(), job)?;
 
         let gcode = make_gcode(&config.machine, &fd);
         std::fs::write(outdir.join(format!("{board}-{}.ngc", job.name)), &gcode)?;

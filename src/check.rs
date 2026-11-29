@@ -11,6 +11,7 @@ fn kind_name(kind: &JobKind) -> &'static str {
         JobKind::Cut { .. } => "cut",
         JobKind::Drill { .. } => "drill",
         JobKind::Bore { .. } => "bore",
+        JobKind::Pins { .. } => "pins",
     }
 }
 
@@ -34,11 +35,16 @@ pub fn check(config: &FabConfig) -> Result<String> {
     let tool_width = config.jobs.iter().map(|j| j.tool.len()).max().unwrap_or(0);
 
     for job in &config.jobs {
-        writeln!(out, "{:name_width$}  {:7}  {:tool_width$}  {}", job.name, kind_name(&job.kind), job.tool, file_name(&job.input))?;
+        let input = job.input.as_deref().map_or("-".into(), file_name);
+        let side = match job.side() {
+            Some(side) if config.board.is_some() => format!("{side:?}").to_lowercase(),
+            _ => "-".into(),
+        };
+        writeln!(out, "{:name_width$}  {:7}  {:tool_width$}  {:6}  {input}", job.name, kind_name(&job.kind), job.tool, side)?;
     }
 
     let hole_jobs: Vec<&JobConfig> = config.jobs.iter().filter(|j| diameter_range(&j.kind).is_some()).collect();
-    let inputs: BTreeSet<_> = hole_jobs.iter().map(|j| &j.input).collect();
+    let inputs: BTreeSet<_> = hole_jobs.iter().filter_map(|j| j.input.as_ref()).collect();
 
     for input in inputs {
         let mut content = String::new();
@@ -50,7 +56,7 @@ pub fn check(config: &FabConfig) -> Result<String> {
         let mut rows: BTreeMap<(i64, Vec<&str>), BTreeSet<(i64, i64)>> = BTreeMap::new();
         for hole in primitives.holes() {
             let jobs = hole_jobs.iter()
-                .filter(|j| &j.input == input)
+                .filter(|j| j.input.as_ref() == Some(input))
                 .filter(|j| diameter_range(&j.kind).is_some_and(|(min, max)| hole_filter(&hole, min, max)))
                 .map(|j| j.name.as_str())
                 .collect();

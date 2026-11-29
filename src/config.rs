@@ -70,17 +70,64 @@ pub enum JobKind {
         diameter_min: Option<f64>,
         diameter_max: Option<f64>,
     },
+    /// Holes for the pins of `board`.
+    Pins {
+        depth: f64,
+    },
 }
 
 #[derive(Debug, Deserialize)]
 pub struct JobConfig {
     /// Names the output file.
     pub name: String,
-    pub input: PathBuf,
+    /// The SVG to mill, for every kind but `pins`.
+    pub input: Option<PathBuf>,
     /// Key into `tools`.
     pub tool: String,
+    /// Needs `board`, and is taken from a `B_Cu` or `F_Cu` input name by default.
+    pub side: Option<Side>,
     #[serde(flatten)]
     pub kind: JobKind,
+}
+
+impl JobConfig {
+    pub fn side(&self) -> Option<Side> {
+        let input = self.input.as_ref()?.file_name()?.to_string_lossy();
+        self.side.or_else(|| {
+            if input.contains("B_Cu") || input.contains("B.Cu") {
+                Some(Side::Bottom)
+            } else if input.contains("F_Cu") || input.contains("F.Cu") {
+                Some(Side::Top)
+            } else {
+                None
+            }
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Top,
+    Bottom,
+}
+
+/// The axis the board is turned over about.
+#[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Flip {
+    X,
+    Y,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardConfig {
+    /// SVG whose outline sets the board's frame, usually Edge.Cuts.
+    pub outline: PathBuf,
+    pub flip: Flip,
+    /// Pin positions along the flip line, 1.5 pin diameters outside the board by default.
+    pub pins: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,6 +154,7 @@ pub struct FabConfig {
     pub name: String,
     pub outdir: PathBuf,
     pub machine: MachineConfig,
+    pub board: Option<BoardConfig>,
     pub tools: BTreeMap<String, ToolConfig>,
     pub jobs: Vec<JobConfig>,
 }
@@ -128,6 +176,14 @@ impl FromStr for FabConfig {
             ensure!(!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "Job name {name:?} should consist of letters, digits, '-' and '_'");
             ensure!(names.insert(name), "Job name {name:?} is used more than once");
             ensure!(config.tools.contains_key(&job.tool), "Job {name:?} uses an undefined tool {:?}", job.tool);
+
+            let is_pins = matches!(job.kind, JobKind::Pins { .. });
+            ensure!(job.input.is_some() != is_pins, "Job {name:?} should have an input unless it makes pins");
+
+            match config.board {
+                Some(_) => ensure!(is_pins || job.side().is_some(), "Job {name:?} should have a side, its input does not name one"),
+                None => ensure!(job.side.is_none() && !is_pins, "Job {name:?} needs a board for its side or pins"),
+            }
         }
 
         Ok(config)
@@ -142,8 +198,12 @@ impl FabConfig {
     pub fn relative_to(mut self, path: &std::path::Path) -> Self {
         self.outdir = path.join(&self.outdir);
 
+        if let Some(board) = &mut self.board {
+            board.outline = path.join(&board.outline);
+        }
+
         for job in &mut self.jobs {
-            job.input = path.join(&job.input);
+            job.input = job.input.as_ref().map(|input| path.join(input));
         }
 
         self
@@ -198,6 +258,22 @@ mod tests {
         assert!(config(&format!("{JOB}clearance = 0.1{JOB}clearance = 0.1")).is_err());
         assert!(config(&format!("{}clearance = 0.1", JOB.replace("\"v\"", "\"e30\""))).is_err());
         assert!(config(&format!("{}clearance = 0.1", JOB.replace("copper", "../copper"))).is_err());
+    }
+
+    #[test]
+    fn sides() -> Result<()> {
+        let board = "board = { outline = \"test-Edge_Cuts.svg\", flip = \"x\" }";
+        let job = format!("{JOB}clearance = 0.1");
+        let pins = "[[jobs]]\nname = \"pins\"\ntool = \"v\"\nkind = \"pins\"\ndepth = 2";
+
+        assert!(config(&job).is_ok());
+        assert!(config(&format!("{job}\nside = \"top\"")).is_err());
+        assert!(config(&format!("{board}\n{job}")).is_err());
+        assert!(config(&format!("{board}\n{job}\nside = \"top\"")).is_ok());
+        assert_eq!(config(&format!("{board}\n{}", job.replace("test.svg", "test-B_Cu.svg")))?.jobs[0].side(), Some(Side::Bottom));
+        assert!(config(&format!("{board}\n{pins}")).is_ok());
+        assert!(config(pins).is_err());
+        Ok(())
     }
 
     #[test]
