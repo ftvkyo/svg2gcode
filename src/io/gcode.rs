@@ -4,11 +4,11 @@ use crate::{config::SharedFabConfig, fab::{FabContourData, FabData, FabHoleData,
 
 
 fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> usize {
-    let mut contours: Vec<_> = contours.iter().copied().enumerate().collect();
-
-    contours.sort_by(|(_, a), (_, b)| (a.0[0] - now).magnitude_squared().total_cmp(&(b.0[0] - now).magnitude_squared()));
-
-    return contours[0].0;
+    return contours.iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (a.0[0] - now).magnitude_squared().total_cmp(&(b.0[0] - now).magnitude_squared()))
+        .map(|(i, _)| i)
+        .unwrap();
 }
 
 
@@ -47,11 +47,11 @@ fn make_gcode_contours(config: &SharedFabConfig, data: &FabContourData, feed: f6
 
 
 fn find_next_hole(holes: &Vec<&Hole>, now: Coord) -> usize {
-    let mut holes: Vec<_> = holes.iter().copied().enumerate().collect();
-
-    holes.sort_by(|(_, a), (_, b)| (a.center - now).magnitude_squared().total_cmp(&(b.center - now).magnitude_squared()));
-
-    return holes[0].0;
+    return holes.iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (a.center - now).magnitude_squared().total_cmp(&(b.center - now).magnitude_squared()))
+        .map(|(i, _)| i)
+        .unwrap();
 }
 
 
