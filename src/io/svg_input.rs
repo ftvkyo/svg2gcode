@@ -1,7 +1,7 @@
 use std::{collections::HashMap, iter::once};
 
 use anyhow::{bail, ensure, Context, Result};
-use geo::{Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
+use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
 use log::{error, warn};
 use svg::{node::element::{path, tag}, parser::Event, Parser};
 
@@ -362,12 +362,16 @@ impl SvgPrimitives {
     pub fn polygons(mut self, resolution: f64) -> MultiPolygon {
         self.join_all_lines();
 
+        // Closed loops are outlines: one inside another is a cutout, as in Edge.Cuts
+        let (loops, lines): (Vec<_>, Vec<_>) = self.lines.into_iter().partition(|l| l.is_closed());
+        let outlines = loops.into_iter()
+            .map(|l| l.into_polygon(resolution))
+            .fold(MultiPolygon::new(vec![]), |outlines, p| outlines.xor(&p));
+
         self.circles.into_iter().map(|c| c.into_polygon(resolution))
-            .chain(self.lines.into_iter().map(|l| {
-                
-                l.into_polygon(resolution)
-            }))
+            .chain(lines.into_iter().map(|l| l.into_polygon(resolution)))
             .chain(self.polygons.into_iter())
+            .chain(outlines)
             .collect()
     }
 }
@@ -521,6 +525,20 @@ mod tests {
         let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
 
         assert!(shapes.polygons(0.1).unsigned_area() > 2.5);
+    }
+
+    #[test]
+    fn nested_outlines() {
+        // A board with a cutout, both wound the same way, each drawn as separate segments
+        let text = r#"<svg><g style="stroke-width:0.1">
+            <path d="M0 0 L10 0"/><path d="M10 0 L10 10"/><path d="M10 10 L0 10"/><path d="M0 10 L0 0"/>
+            <path d="M3 3 L6 3"/><path d="M6 3 L6 6"/><path d="M6 6 L3 6"/><path d="M3 6 L3 3"/>
+            </g></svg>"#;
+        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
+
+        assert_eq!(polygons.0.len(), 1);
+        assert_eq!(polygons.0[0].interiors().len(), 1);
+        assert!((polygons.unsigned_area() - 91.0).abs() < 1e-6);
     }
 
     #[test]

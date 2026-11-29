@@ -22,6 +22,10 @@ impl ThickLineString {
         }
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
     pub fn is_same(&self, other: &Self) -> bool {
         let a = &self.inner.0;
         let b = &other.inner.0;
