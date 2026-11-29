@@ -18,6 +18,16 @@ macro_rules! always_assert_ne {
     }
 }
 
+/// A coordinate as G-code prints it: four decimals and no negative zero.
+struct Num(f64);
+
+impl std::fmt::Display for Num {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let rounded = (self.0 * 1e4).round() / 1e4;
+        write!(f, "{:.4}", rounded + 0.0)
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum GCodeState {
     Stopped,
@@ -44,7 +54,7 @@ impl GCodeGenerator {
                 format!("G21"), // Use millimeters
                 format!("G1 F{feed}"), // Feed
                 format!("S{rpm}"), // Spindle
-                format!("G0 Z{safe_height:.4}"), // Go to safe height
+                format!("G0 Z{}", Num(safe_height)), // Go to safe height
             ],
         }
     }
@@ -69,23 +79,23 @@ impl GCodeGenerator {
 
     pub fn disengage(&mut self) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G0 Z{:.4}", self.safe_height));
+        self.actions.push(format!("G0 Z{}", Num(self.safe_height)));
         self.state = SpinningDisengaged;
     }
 
     pub fn rapid(&mut self, x: f64, y: f64) {
         always_assert_ne!(self.state, SpinningEngaged);
-        self.actions.push(format!("G0 X{x:.4} Y{y:.4}"));
+        self.actions.push(format!("G0 X{} Y{}", Num(x), Num(y)));
     }
 
     pub fn move_xy(&mut self, x: f64, y: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 X{x:.4} Y{y:.4}"));
+        self.actions.push(format!("G1 X{} Y{}", Num(x), Num(y)));
     }
 
     pub fn move_z(&mut self, z: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 Z{z:.4}"));
+        self.actions.push(format!("G1 Z{}", Num(z)));
     }
 
     pub fn helix_ccwise(&mut self, end_x: f64, end_y: f64, end_z: f64, offset_x: f64, offset_y: f64, turns: usize) {
@@ -103,14 +113,14 @@ impl GCodeGenerator {
         // - G2 - clockwise
         // - G3 - counterclockwise
 
-        self.actions.push(format!("G3 X{end_x:.4} Y{end_y:.4} Z{end_z:.4} I{offset_x:.4} J{offset_y:.4} P{turns}"));
+        self.actions.push(format!("G3 X{} Y{} Z{} I{} J{} P{}", Num(end_x), Num(end_y), Num(end_z), Num(offset_x), Num(offset_y), turns));
     }
 
     pub fn arc_ccwise(&mut self, end_x: f64, end_y: f64, offset_x: f64, offset_y: f64) {
         always_assert_eq!(self.state, SpinningEngaged);
 
         self.actions.push(format!("G17"));
-        self.actions.push(format!("G3 X{end_x:.4} Y{end_y:.4} I{offset_x:.4} J{offset_y:.4}"));
+        self.actions.push(format!("G3 X{} Y{} I{} J{}", Num(end_x), Num(end_y), Num(offset_x), Num(offset_y)));
     }
 
     pub fn into_string(mut self) -> String {
@@ -130,5 +140,8 @@ mod tests {
         let mut gcode = GCodeGenerator::new(100.0, 10000.0, 2.0);
         gcode.rapid(31.988999998390675, 0.0);
         assert_eq!(gcode.actions.last().unwrap(), "G0 X31.9890 Y0.0000");
+
+        gcode.rapid(-0.0, -0.00001);
+        assert_eq!(gcode.actions.last().unwrap(), "G0 X0.0000 Y0.0000");
     }
 }
