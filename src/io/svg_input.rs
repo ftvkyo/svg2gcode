@@ -1,7 +1,7 @@
 use std::iter::once;
 
 use anyhow::{bail, ensure, Context, Result};
-use geo::{AffineOps, AffineTransform, Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
+use geo::{unary_union, AffineOps, AffineTransform, Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
 use log::{error, warn};
 use svg::{node::{element::{path, tag}, Attributes}, parser::Event, Parser};
 
@@ -11,6 +11,7 @@ use crate::{fab::Hole, shape::{flatten_arc, flatten_cubic, flatten_quadratic, Ci
 pub struct Style {
     stroke_width: Option<f64>,
     filled: Option<bool>,
+    even_odd: Option<bool>,
 }
 
 impl Style {
@@ -44,6 +45,7 @@ impl Style {
         match key {
             "stroke-width" => self.stroke_width = Some(val.parse()?),
             "fill" => self.filled = Some(val != "none"),
+            "fill-rule" => self.even_odd = Some(val == "evenodd"),
             _ => return Ok(false),
         }
         Ok(true)
@@ -53,6 +55,7 @@ impl Style {
         Self {
             stroke_width: other.stroke_width.or(self.stroke_width),
             filled: other.filled.or(self.filled),
+            even_odd: other.even_odd.or(self.even_odd),
         }
     }
 }
@@ -159,6 +162,10 @@ impl SvgContext {
     pub fn is_filled(&self, element: &Style) -> bool {
         once(element).chain(self.styles.iter().rev()).find_map(|s| s.filled).unwrap_or(true)
     }
+
+    pub fn is_even_odd(&self, element: &Style) -> bool {
+        once(element).chain(self.styles.iter().rev()).find_map(|s| s.even_odd).unwrap_or(false)
+    }
 }
 
 
@@ -190,9 +197,9 @@ impl PathBuilder {
         Ok(self)
     }
 
-    pub fn moveby(self, mut ps: impl Iterator<Item = Coord>) -> Result<Self> {
+    pub fn moveby(self, from: Coord, mut ps: impl Iterator<Item = Coord>) -> Result<Self> {
         let first = ps.next().context("Move By needs at least one point")?;
-        self.moveto(once(first))?.lineby(ps)
+        self.moveto(once(from + first))?.lineby(ps)
     }
 
     pub fn lineby(mut self, ps: impl Iterator<Item = Coord>) -> Result<Self> {
@@ -331,6 +338,8 @@ impl SvgPrimitives {
         let resolution = resolution / magnification.max(EPSILON);
 
         let mut builder = PathBuilder::new();
+        let mut open = vec![];
+        let mut closed = vec![];
         let mut cubic_control: Option<Coord> = None;
         let mut quadratic_control: Option<Coord> = None;
 
@@ -366,9 +375,22 @@ impl SvgPrimitives {
                         }
                     });
 
+                    // A move starts another subpath, relative to where the last one ended
+                    if let Move(..) = command {
+                        let pen = builder.get_position().unwrap_or(Coord { x: 0.0, y: 0.0 });
+                        let finished = std::mem::replace(&mut builder, PathBuilder::new());
+                        if finished.inner.0.len() >= 2 {
+                            open.push(finished);
+                        }
+
+                        builder = match command {
+                            Move(Absolute, ..) => builder.moveto(pts)?,
+                            _ => builder.moveby(pen, pts)?,
+                        };
+                        continue;
+                    }
+
                     match command {
-                        Move(Absolute, ..) => builder = builder.moveto(pts)?,
-                        Move(Relative, ..) => builder = builder.moveby(pts)?,
                         Line(Absolute, ..) => builder = builder.lineto(pts)?,
                         Line(Relative, ..) => builder = builder.lineby(pts)?,
                         _ => unreachable!(),
@@ -460,29 +482,42 @@ impl SvgPrimitives {
                     }
                 },
                 &Close => {
-                    ensure!(commands.next().is_none(), "Multiple subpaths are not supported");
-                    let polygon = builder.transformed(transform).close()?;
-                    if ctx.is_filled(style) {
-                        self.polygons.push(polygon);
-                    } else {
-                        let (exterior, _) = polygon.into_inner();
-                        self.loops.push((exterior, stroke_width().ok()));
-                    }
-                    return Ok(());
+                    // Drawing on after a close starts from where the subpath started
+                    let start = *builder.inner.0.first().context("Close Path can not be the first command")?;
+                    closed.push(builder.transformed(transform).close()?.into_inner().0);
+                    builder = PathBuilder::new().moveto(once(start))?;
                 },
             }
         }
 
-        let width = stroke_width()?;
-        let builder = builder.transformed(transform);
+        if builder.inner.0.len() >= 2 {
+            open.push(builder);
+        }
+        ensure!(!open.is_empty() || !closed.is_empty(), "A path should draw something");
 
-        if let Some(center) = builder.dot() {
-            self.polygons.push(Circle::new(center, width / 2.0).into_polygon(resolution));
-            return Ok(());
+        if ctx.is_filled(style) {
+            let polygons = closed.into_iter().map(|ring| Polygon::new(ring, vec![]));
+            if ctx.is_even_odd(style) {
+                self.polygons.extend(polygons.fold(MultiPolygon::new(vec![]), |filled, p| filled.xor(&p)));
+            } else {
+                // unary_union sums windings, which is the nonzero rule
+                self.polygons.extend(unary_union(&polygons.collect::<Vec<_>>()));
+            }
+        } else {
+            for ring in closed {
+                self.loops.push((ring, stroke_width().ok()));
+            }
         }
 
-        let line = builder.enthicken(width)?;
-        self.add_line(line);
+        for builder in open {
+            let width = stroke_width()?;
+            let builder = builder.transformed(transform);
+
+            match builder.dot() {
+                Some(center) => self.polygons.push(Circle::new(center, width / 2.0).into_polygon(resolution)),
+                None => self.add_line(builder.enthicken(width)?),
+            }
+        }
 
         Ok(())
     }
@@ -892,17 +927,29 @@ mod tests {
 
     #[test]
     fn multiple_subpaths() {
-        let mut shapes = SvgPrimitives::new();
-        let data = path::Data::parse("M0 0 L1 0 L1 1 Z M2 2 L3 2 L3 3 Z").unwrap();
+        let area = |path: &str| {
+            let text = format!(r#"<svg><g style="stroke-width:0.1">{path}</g></svg>"#);
+            process_svg(svg::read(&text).unwrap(), 0.1).unwrap().polygons(0.1).unsigned_area()
+        };
 
-        assert!(shapes.add_from_path(&SvgContext::new(), data, &Style::default(), &AffineTransform::identity(), 0.1).is_err());
-        assert!(shapes.polygons.is_empty());
+        // Two separate squares, the second drawn relative to where the first started
+        assert!((area(r#"<path d="M0 0 h1 v1 h-1 Z m2 0 h1 v1 h-1 Z"/>"#) - 2.0).abs() < 1e-9);
+
+        // A square with a square hole: the nonzero rule needs the hole wound the other way, even-odd does not
+        let ring = |inner: &str, rule: &str| format!(r#"<path fill-rule="{rule}" d="M0 0 h4 v4 h-4 Z {inner}"/>"#);
+        assert!((area(&ring("M1 1 v2 h2 v-2 Z", "nonzero")) - 12.0).abs() < 1e-9);
+        assert!((area(&ring("M1 1 h2 v2 h-2 Z", "nonzero")) - 16.0).abs() < 1e-9);
+        assert!((area(&ring("M1 1 h2 v2 h-2 Z", "evenodd")) - 12.0).abs() < 1e-9);
+
+        // Open subpaths are strokes
+        let text = r#"<svg><g style="stroke-width:0.1"><path d="M0 0 L1 0 M0 1 L1 1"/></g></svg>"#;
+        assert_eq!(process_svg(svg::read(text).unwrap(), 0.1).unwrap().lines.len(), 2);
     }
 
     #[test]
     fn relative_move_extra_pairs() {
         let pts = [Coord { x: 1.0, y: 1.0 }, Coord { x: 2.0, y: 0.0 }];
-        let builder = PathBuilder::new().moveby(pts.into_iter()).unwrap();
+        let builder = PathBuilder::new().moveby(Coord { x: 0.0, y: 0.0 }, pts.into_iter()).unwrap();
 
         assert_eq!(builder.inner.0, vec![Coord { x: 1.0, y: 1.0 }, Coord { x: 3.0, y: 1.0 }]);
     }
