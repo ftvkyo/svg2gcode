@@ -77,7 +77,7 @@ impl LineExt for Line {
         let va = a - axis;
         let vb = b - axis;
 
-        assert!((va.magnitude() - vb.magnitude()) < EPSILON);
+        assert!((va.magnitude() - vb.magnitude()).abs() < EPSILON);
 
         let radius = (a - axis).magnitude();
         let arc_angle = self.delta().find_angle(&other.delta());
