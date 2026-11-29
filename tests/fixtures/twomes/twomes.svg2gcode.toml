@@ -22,6 +22,12 @@ diameter = 0.9
 feed = 200
 rpm = 8000
 
+[tools.e10]
+shape = "square"
+diameter = 1.0
+feed = 200
+rpm = 12000
+
 [tools.e30]
 shape = "square"
 diameter = 3.0
@@ -63,6 +69,14 @@ tool = "v"
 kind = "isolate"
 depth = 0.1
 clearance = 0.12
+
+# Clear the rest of the copper on the back
+[[jobs]]
+name = "clear-bottom"
+input = "twomes-B_Cu.svg"
+tool = "e10"
+kind = "clear"
+depth = 0.1
 
 # Turn the board over onto the pins, then engrave the copper traces on the front
 [[jobs]]
