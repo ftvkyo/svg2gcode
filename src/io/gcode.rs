@@ -3,11 +3,12 @@ use geo::{Coord, LineString, Vector2DOps};
 use crate::{config::SharedFabConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
-fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> usize {
+fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) {
     return contours.iter()
         .enumerate()
-        .min_by(|(_, a), (_, b)| (a.0[0] - now).magnitude_squared().total_cmp(&(b.0[0] - now).magnitude_squared()))
-        .map(|(i, _)| i)
+        .flat_map(|(ci, c)| c.0[..c.0.len() - 1].iter().enumerate().map(move |(vi, &p)| (ci, vi, p)))
+        .min_by(|(_, _, a), (_, _, b)| (*a - now).magnitude_squared().total_cmp(&(*b - now).magnitude_squared()))
+        .map(|(ci, vi, _)| (ci, vi))
         .unwrap();
 }
 
@@ -21,10 +22,14 @@ fn make_gcode_contours(config: &SharedFabConfig, data: &FabContourData, feed: f6
 
     let mut now = Coord { x: 0.0, y: 0.0 };
     while !contours.is_empty() {
-        let contour = contours.remove(find_next_contour(&contours, now));
-        now = contour.0[0];
+        let (ci, vi) = find_next_contour(&contours, now);
+        let contour = contours.remove(ci);
 
         assert!(contour.is_closed());
+
+        let len = contour.0.len();
+        let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).collect();
+        now = *ring[0];
 
         gcode.rapid(now.x, now.y);
         gcode.engage();
@@ -32,7 +37,7 @@ fn make_gcode_contours(config: &SharedFabConfig, data: &FabContourData, feed: f6
         for &depth in &data.depths {
             gcode.move_z(-depth);
 
-            for p in contour.coords().skip(1) {
+            for p in &ring[1..] {
                 gcode.move_xy(p.x, p.y);
             }
         }
@@ -158,5 +163,16 @@ mod tests {
         assert_eq!(count("G1 Z0"), 1);
         // Once to start at the safe height, once to retract
         assert_eq!(count("G0 Z2.0000"), 2);
+    }
+
+    #[test]
+    fn contour_start() {
+        let near = LineString::from(vec![(11.0, 11.0), (10.0, 11.0), (10.0, 10.0), (11.0, 10.0), (11.0, 11.0)]);
+        let far = LineString::from(vec![(20.0, 20.0), (21.0, 20.0), (21.0, 21.0), (20.0, 21.0), (20.0, 20.0)]);
+        let data = FabContourData { contours: vec![far, near], depths: vec![0.25] };
+        let gcode = make_gcode_contours(&CONFIG, &data, 100.0, 10000.0);
+
+        let rapid = gcode.lines().find(|l| l.starts_with("G0 X")).unwrap();
+        assert_eq!(rapid, "G0 X10.0000 Y10.0000");
     }
 }
