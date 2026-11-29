@@ -6,141 +6,45 @@ tour cryptodancer-Edge_Cuts.svg v Isolate { depth: 0.0, clearance: 0.0, width: N
   cut 1497.752
   passes cw 1 ccw 1
   area cw 29090.325 ccw 28980.143
-drill-pads cryptodancer-B_Cu.svg d09 Drill { depth: 1.2, diameter_min: Some(2.2), diameter_max: Some(2.2) }
+drill-holes cryptodancer.drl d09 Drill { depth: 1.2, diameter_min: Some(1.0), diameter_max: Some(1.0) }
   feed 200 rpm 8000
-  rapid 1235.823
-  plunges 102
-  depths 1.200
-  drill 102.185 52.131
-  drill 103.201 74.261
-  drill 106.759 34.734
-  drill 107.868 56.914
-  drill 110.541 94.902
-  drill 112.420 39.447
-  drill 115.150 77.422
-  drill 117.809 94.784
-  drill 118.809 90.992
-  drill 119.675 60.148
-  drill 124.526 42.751
-  drill 146.809 47.784
-  drill 147.809 108.284
-  drill 147.809 113.284
-  drill 147.809 89.284
-  drill 148.459 71.284
-  drill 148.559 58.534
-  drill 148.596 66.497
-  drill 148.809 43.284
-  drill 149.459 53.784
-  drill 150.809 47.784
-  drill 152.809 43.284
-  drill 153.463 79.861
-  drill 154.809 108.284
-  drill 154.809 113.284
-  drill 155.162 89.284
-  drill 156.000 53.784
-  drill 178.194 42.763
-  drill 182.903 60.169
-  drill 187.281 77.611
-  drill 190.427 39.483
-  drill 191.456 95.064
-  drill 194.855 56.900
-  drill 195.976 34.913
-  drill 199.593 74.275
-  drill 200.467 52.298
-  drill 204.265 91.693
-  drill 205.278 69.690
-  drill 207.897 31.633
-  drill 209.809 87.004
-  drill 212.564 49.039
-  drill 213.477 27.063
-  drill 217.271 66.392
-  drill 217.968 44.500
-  drill 221.662 83.872
-  drill 222.631 61.932
-  drill 225.367 23.815
-  drill 227.340 79.209
-  drill 230.065 41.304
-  drill 232.446 25.147
-  drill 234.812 58.509
-  drill 237.124 42.459
-  drill 239.231 76.104
-  drill 241.771 59.858
-  drill 244.648 21.816
-  drill 246.625 77.309
-  drill 249.138 39.222
-  drill 25.227 72.176
-  drill 251.603 23.201
-  drill 253.814 56.647
-  drill 256.364 40.481
-  drill 258.482 73.954
-  drill 260.873 57.884
-  drill 263.773 19.827
-  drill 265.816 75.254
-  drill 268.315 37.275
-  drill 273.054 54.574
-  drill 274.718 35.547
-  drill 277.559 72.043
-  drill 279.063 52.987
-  drill 286.649 32.309
-  drill 29.952 54.632
-  drill 291.431 49.689
-  drill 34.498 37.220
-  drill 37.102 75.203
-  drill 38.809 19.784
-  drill 41.707 57.681
-  drill 44.241 74.117
-  drill 46.309 40.381
-  drill 49.082 56.628
-  drill 51.102 22.974
-  drill 53.546 39.161
-  drill 57.077 77.322
-  drill 58.241 21.842
-  drill 60.782 59.761
-  drill 63.464 76.058
-  drill 65.412 42.350
-  drill 68.101 58.652
-  drill 70.139 24.984
-  drill 72.814 41.213
-  drill 75.367 79.225
-  drill 77.278 23.852
-  drill 79.968 61.785
-  drill 81.255 83.889
-  drill 84.514 44.401
-  drill 85.623 66.470
-  drill 88.992 26.971
-  drill 90.332 49.058
-  drill 92.817 87.077
-  drill 94.907 31.707
-  drill 97.157 69.714
-  drill 98.500 91.763
-drill-holes cryptodancer-Holes.svg d09 Drill { depth: 1.2, diameter_min: Some(1.0), diameter_max: Some(1.0) }
-  feed 200 rpm 8000
-  rapid 1613.696
-  plunges 170
+  rapid 2103.240
+  plunges 272
   depths 1.200
   drill 101.789 66.595
+  drill 102.185 52.131
   drill 103.083 61.766
+  drill 103.201 74.261
   drill 106.456 49.198
+  drill 106.759 34.734
   drill 107.750 44.368
+  drill 107.868 56.914
   drill 110.037 109.153
+  drill 110.541 94.902
   drill 111.123 31.801
   drill 111.331 104.324
   drill 112.417 26.971
+  drill 112.420 39.447
   drill 114.750 91.802
+  drill 115.151 77.422
   drill 116.044 86.972
+  drill 117.809 94.784
+  drill 118.809 90.992
   drill 119.510 74.428
+  drill 119.675 60.148
   drill 120.804 69.598
   drill 124.131 56.984
   drill 124.175 94.947
+  drill 124.527 42.751
   drill 125.425 52.154
   drill 126.590 95.594
   drill 127.396 119.458
   drill 127.928 80.941
-  drill 128.723 39.678
-  drill 129.005 96.242
+  drill 128.723 39.679
+  drill 129.005 96.241
   drill 129.896 115.128
   drill 130.017 34.849
-  drill 132.757 82.236
+  drill 132.758 82.236
   drill 142.449 131.939
   drill 143.719 28.524
   drill 143.719 31.064
@@ -163,6 +67,22 @@ drill-holes cryptodancer-Holes.svg d09 Drill { depth: 1.2, diameter_min: Some(1.
   drill 143.719 74.244
   drill 143.719 76.784
   drill 145.663 128.108
+  drill 146.809 47.784
+  drill 147.809 108.284
+  drill 147.809 113.284
+  drill 147.809 89.284
+  drill 148.459 71.284
+  drill 148.559 58.534
+  drill 148.596 66.497
+  drill 148.809 43.284
+  drill 149.459 53.784
+  drill 150.809 47.784
+  drill 152.809 43.284
+  drill 153.463 79.861
+  drill 154.809 108.284
+  drill 154.809 113.284
+  drill 155.162 89.284
+  drill 156.000 53.784
   drill 158.959 28.524
   drill 158.959 31.064
   drill 158.959 33.604
@@ -189,117 +109,204 @@ drill-holes cryptodancer-Holes.svg d09 Drill { depth: 1.2, diameter_min: Some(1.
   drill 174.666 80.966
   drill 174.959 119.593
   drill 176.004 95.619
+  drill 178.194 42.763
   drill 178.419 94.972
+  drill 182.903 60.169
+  drill 187.281 77.611
   drill 189.372 105.481
+  drill 190.427 39.483
   drill 191.032 29.900
-  drill 191.872 109.811
+  drill 191.456 95.064
+  drill 191.872 109.812
   drill 192.326 34.730
+  drill 194.855 56.900
   drill 195.725 47.416
+  drill 195.976 34.913
   drill 197.019 52.246
+  drill 199.593 74.275
   drill 200.252 64.744
+  drill 200.467 52.298
   drill 201.547 69.573
+  drill 204.265 91.693
   drill 204.997 82.105
+  drill 205.278 69.690
   drill 206.291 86.935
+  drill 207.897 31.633
   drill 208.605 22.092
-  drill 209.627 99.595
+  drill 209.628 99.595
+  drill 209.809 87.004
   drill 209.899 26.922
   drill 210.922 104.424
+  drill 212.564 49.039
   drill 213.259 39.570
+  drill 213.477 27.063
   drill 214.553 44.400
+  drill 217.271 66.392
   drill 217.870 56.886
-  drill 219.165 61.716
+  drill 217.968 44.500
+  drill 219.164 61.716
   drill 22.908 67.225
+  drill 221.662 83.872
   drill 222.558 74.391
+  drill 222.631 61.932
   drill 223.852 79.220
+  drill 225.367 23.815
   drill 226.159 14.284
   drill 227.223 91.601
+  drill 227.340 79.209
   drill 227.453 19.114
   drill 228.517 96.431
+  drill 230.065 41.304
   drill 230.870 31.762
   drill 232.164 36.592
+  drill 232.446 25.147
+  drill 234.812 58.509
   drill 235.511 49.096
   drill 236.805 53.926
+  drill 237.124 42.459
+  drill 239.231 76.104
   drill 24.202 62.395
   drill 240.176 66.555
   drill 241.470 71.385
-  drill 244.796 83.856
+  drill 241.771 59.858
+  drill 244.648 21.816
+  drill 244.795 83.856
   drill 245.346 12.309
-  drill 246.089 88.686
+  drill 246.090 88.686
+  drill 246.625 77.309
   drill 246.640 17.138
+  drill 249.138 39.222
+  drill 25.227 72.176
   drill 250.020 29.843
   drill 251.314 34.673
+  drill 251.603 23.200
+  drill 253.814 56.647
   drill 254.646 47.081
   drill 255.940 51.910
+  drill 256.364 40.481
+  drill 258.482 73.954
   drill 259.402 64.517
   drill 260.696 69.347
+  drill 260.873 57.884
+  drill 263.773 19.827
   drill 263.863 81.886
   drill 264.553 10.314
   drill 265.157 86.716
+  drill 265.816 75.254
   drill 265.847 15.143
+  drill 268.315 37.275
   drill 269.074 27.697
   drill 27.621 49.804
   drill 270.368 32.526
+  drill 273.054 54.574
   drill 273.736 45.065
+  drill 274.718 35.546
   drill 275.030 49.895
+  drill 277.559 72.043
   drill 278.446 62.502
+  drill 279.063 52.987
   drill 279.740 67.332
   drill 28.915 44.975
   drill 283.224 79.843
   drill 284.518 84.673
+  drill 286.649 32.309
   drill 287.540 22.757
   drill 288.834 27.587
+  drill 29.952 54.632
+  drill 291.431 49.689
   drill 292.260 40.151
   drill 293.554 44.981
   drill 296.970 57.633
   drill 298.264 62.463
   drill 32.245 32.309
-  drill 33.539 27.479
+  drill 33.540 27.479
+  drill 34.499 37.220
   drill 36.612 89.607
+  drill 37.102 75.203
   drill 37.906 84.778
+  drill 38.809 19.784
   drill 41.276 72.192
+  drill 41.707 57.681
   drill 42.570 67.363
+  drill 44.241 74.117
   drill 45.966 54.656
+  drill 46.309 40.381
   drill 47.260 49.827
+  drill 49.082 56.628
   drill 50.613 37.253
-  drill 51.907 32.423
-  drill 55.327 19.856
+  drill 51.102 22.974
+  drill 51.907 32.424
+  drill 53.546 39.161
+  drill 55.326 19.856
   drill 55.742 91.571
   drill 56.621 15.026
   drill 57.036 86.741
-  drill 60.386 74.150
+  drill 57.077 77.322
+  drill 58.241 21.842
+  drill 60.386 74.151
+  drill 60.782 59.761
   drill 61.680 69.321
-  drill 64.662 56.699
+  drill 63.464 76.058
+  drill 64.662 56.698
+  drill 65.412 42.350
   drill 65.956 51.869
+  drill 68.101 58.652
   drill 69.720 39.356
+  drill 70.139 24.984
   drill 71.014 34.526
+  drill 72.814 41.213
   drill 74.387 21.912
   drill 74.850 93.512
-  drill 75.681 17.082
+  drill 75.367 79.226
+  drill 75.682 17.082
   drill 76.144 88.682
+  drill 77.279 23.852
   drill 79.540 76.230
+  drill 79.968 61.785
   drill 80.834 71.400
+  drill 81.255 83.889
   drill 84.157 58.884
+  drill 84.514 44.401
   drill 85.451 54.055
+  drill 85.623 66.470
   drill 88.874 41.389
+  drill 88.992 26.971
   drill 90.168 36.559
+  drill 90.332 49.058
   drill 92.432 101.483
+  drill 92.817 87.077
   drill 93.564 23.945
   drill 93.726 96.653
   drill 94.858 19.116
+  drill 94.907 31.707
   drill 97.099 83.947
+  drill 97.157 69.714
   drill 98.393 79.117
-drill-encoder-legs cryptodancer-User_1.svg d17 Drill { depth: 1.2, diameter_min: None, diameter_max: None }
+  drill 98.500 91.763
+drill-encoder-legs cryptodancer.drl d17 Drill { depth: 1.2, diameter_min: Some(1.5), diameter_max: Some(1.6) }
   feed 200 rpm 8000
-  rapid 207.801
-  plunges 4
+  rapid 218.455
+  plunges 16
   depths 1.200
-  drill 123.113 86.880
-  drill 133.931 89.781
-  drill 168.639 89.801
-  drill 179.477 86.930
-drill-switch-legs cryptodancer-Holes.svg d17 Drill { depth: 1.2, diameter_min: Some(1.6), diameter_max: Some(1.8) }
+  drill 122.954 87.528
+  drill 123.122 86.900
+  drill 123.290 86.273
+  drill 127.289 92.986
+  drill 127.444 92.407
+  drill 133.772 90.427
+  drill 133.940 89.799
+  drill 134.108 89.172
+  drill 168.486 89.196
+  drill 168.654 89.824
+  drill 168.822 90.452
+  drill 175.150 92.431
+  drill 175.305 93.011
+  drill 179.304 86.297
+  drill 179.472 86.925
+  drill 179.640 87.553
+drill-switch-legs cryptodancer.drl d17 Drill { depth: 1.2, diameter_min: Some(1.7), diameter_max: Some(1.8) }
   feed 200 rpm 8000
-  rapid 1532.852
+  rapid 1485.506
   plunges 120
   depths 1.200
   drill 101.450 83.164
@@ -311,10 +318,10 @@ drill-switch-legs cryptodancer-Holes.svg d17 Drill { depth: 1.2, diameter_min: S
   drill 112.076 86.011
   drill 115.427 31.004
   drill 116.734 68.625
-  drill 116.849 107.558
+  drill 116.849 107.557
   drill 121.393 51.238
   drill 126.052 33.851
-  drill 126.375 113.058
+  drill 126.375 113.057
   drill 133.940 118.451
   drill 14.346 41.190
   drill 142.366 125.522
@@ -328,32 +335,32 @@ drill-switch-legs cryptodancer-Holes.svg d17 Drill { depth: 1.2, diameter_min: S
   drill 187.167 31.029
   drill 19.005 23.803
   drill 190.518 86.036
-  drill 191.826 48.416
-  drill 194.118 26.061
+  drill 191.826 48.415
+  drill 194.118 26.060
   drill 195.177 103.422
   drill 196.485 65.802
   drill 198.777 43.447
-  drill 20.313 61.423
+  drill 20.313 61.424
   drill 201.144 83.189
   drill 203.436 60.834
-  drill 204.744 23.213
-  drill 205.802 100.576
-  drill 208.095 78.221
+  drill 204.743 23.213
+  drill 205.802 100.575
+  drill 208.095 78.220
   drill 209.402 40.600
   drill 211.694 18.245
   drill 212.753 95.607
   drill 214.061 57.987
   drill 216.353 35.632
-  drill 218.720 75.374
-  drill 221.012 53.019
+  drill 218.720 75.373
+  drill 221.012 53.018
   drill 222.320 15.398
-  drill 223.379 92.760
+  drill 223.378 92.760
   drill 225.671 70.405
   drill 226.978 32.785
   drill 23.381 80.881
   drill 230.329 87.792
   drill 230.823 16.225
-  drill 231.637 50.172
+  drill 231.637 50.171
   drill 235.482 33.612
   drill 236.296 67.558
   drill 24.971 44.037
@@ -363,7 +370,7 @@ drill-switch-legs cryptodancer-Holes.svg d17 Drill { depth: 1.2, diameter_min: S
   drill 244.800 68.385
   drill 246.107 30.765
   drill 249.458 85.772
-  drill 249.952 14.206
+  drill 249.953 14.206
   drill 250.766 48.152
   drill 254.611 31.592
   drill 255.425 65.538
@@ -383,56 +390,56 @@ drill-switch-legs cryptodancer-Holes.svg d17 Drill { depth: 1.2, diameter_min: S
   drill 283.589 23.828
   drill 288.248 41.214
   drill 29.630 26.650
-  drill 292.906 58.601
+  drill 292.907 58.601
   drill 32.699 46.107
   drill 34.006 83.728
-  drill 37.358 28.721
+  drill 37.357 28.721
   drill 38.665 66.341
   drill 42.016 11.334
-  drill 42.510 82.900
+  drill 42.510 82.901
   drill 43.324 48.954
   drill 47.169 65.514
   drill 47.983 31.568
   drill 51.828 48.127
   drill 52.641 14.181
-  drill 53.136 85.748
-  drill 56.486 30.741
+  drill 53.135 85.748
+  drill 56.487 30.741
   drill 57.794 68.361
   drill 61.145 13.354
   drill 61.639 84.920
   drill 62.453 50.974
   drill 66.298 67.534
-  drill 67.112 33.587
+  drill 67.112 33.588
   drill 70.957 50.147
   drill 71.770 16.201
-  drill 72.264 87.767
+  drill 72.265 87.767
   drill 75.616 32.760
   drill 76.923 70.381
-  drill 79.216 92.736
+  drill 79.215 92.736
   drill 80.274 15.374
   drill 81.582 52.994
   drill 83.874 75.349
   drill 86.241 35.607
   drill 88.533 57.962
   drill 89.841 95.583
-  drill 9.687 58.577
+  drill 9.687 58.576
   drill 90.900 18.221
   drill 93.192 40.576
   drill 94.499 78.196
   drill 96.792 100.551
   drill 97.850 23.189
   drill 99.158 60.809
-bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, diameter_min: Some(3.0), diameter_max: Some(3.5) }
+bore-switch-centres cryptodancer.drl e22 Bore { depth: 1.2, step: 0.25, diameter_min: Some(3.0), diameter_max: Some(3.5) }
   feed 120 rpm 8000
-  rapid 1694.931
+  rapid 1694.924
   plunges 180
   depths 1.200
   bore 100.031 36.300 0.400
-  bore 102.104 101.975 0.615
-  bore 103.163 24.613 0.615
-  bore 103.631 96.275 0.400
+  bore 102.104 101.974 0.615
+  bore 103.163 24.612 0.615
+  bore 103.631 96.276 0.400
   bore 104.292 39.719 0.400
-  bore 104.690 18.913 0.400
+  bore 104.690 18.914 0.400
   bore 106.763 84.588 0.615
   bore 107.891 99.695 0.400
   bore 108.290 78.889 0.400
@@ -440,17 +447,17 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 111.422 67.201 0.615
   bore 112.550 82.308 0.400
   bore 112.949 61.502 0.400
-  bore 116.080 49.815 0.615
+  bore 116.080 49.814 0.615
   bore 117.209 64.921 0.400
-  bore 117.607 44.115 0.400
+  bore 117.607 44.116 0.400
   bore 120.739 32.428 0.615
-  bore 121.612 110.308 0.615
+  bore 121.612 110.307 0.615
   bore 121.868 47.535 0.400
   bore 122.266 26.729 0.400
   bore 124.562 105.198 0.400
   bore 126.526 30.148 0.400
   bore 127.792 109.603 0.400
-  bore 138.153 121.987 0.615
+  bore 138.153 121.986 0.615
   bore 141.945 117.467 0.400
   bore 144.362 122.366 0.400
   bore 15.000 60.000 0.615
@@ -463,12 +470,12 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 180.982 110.332 0.615
   bore 181.855 32.452 0.615
   bore 183.462 104.628 0.400
-  bore 184.987 44.140 0.400
+  bore 184.986 44.140 0.400
   bore 185.727 27.584 0.400
   bore 186.513 49.839 0.615
   bore 189.645 61.527 0.400
   bore 19.659 42.613 0.615
-  bore 190.386 44.971 0.400
+  bore 190.385 44.971 0.400
   bore 191.172 67.226 0.615
   bore 194.304 78.913 0.400
   bore 195.044 62.358 0.400
@@ -503,7 +510,7 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 225.538 29.340 0.400
   bore 226.325 51.595 0.615
   bore 229.456 63.283 0.400
-  bore 230.196 46.727 0.400
+  bore 230.197 46.727 0.400
   bore 230.983 68.982 0.615
   bore 234.115 80.669 0.400
   bore 234.609 9.103 0.400
@@ -514,9 +521,9 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 239.514 81.500 0.400
   bore 24.317 25.227 0.615
   bore 240.008 9.934 0.400
-  bore 240.795 32.188 0.615
+  bore 240.795 32.189 0.615
   bore 243.927 43.876 0.400
-  bore 244.667 27.320 0.400
+  bore 244.667 27.321 0.400
   bore 245.454 49.575 0.615
   bore 248.585 61.263 0.400
   bore 249.326 44.707 0.400
@@ -546,12 +553,12 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 278.276 25.251 0.615
   bore 28.694 82.304 0.615
   bore 281.408 36.939 0.400
-  bore 282.149 20.383 0.400
+  bore 282.148 20.383 0.400
   bore 282.935 42.638 0.615
   bore 286.067 54.326 0.400
   bore 286.807 37.770 0.400
   bore 287.594 60.025 0.615
-  bore 291.466 55.157 0.400
+  bore 291.466 55.156 0.400
   bore 30.105 22.947 0.400
   bore 30.221 76.605 0.400
   bore 33.353 64.918 0.615
@@ -573,7 +580,7 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 53.610 82.044 0.400
   bore 54.009 61.238 0.400
   bore 57.140 49.551 0.615
-  bore 58.269 64.657 0.400
+  bore 58.269 64.658 0.400
   bore 58.667 43.852 0.400
   bore 61.799 32.164 0.615
   bore 62.928 47.271 0.400
@@ -587,9 +594,9 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 72.245 12.498 0.400
   bore 72.739 84.064 0.400
   bore 73.138 63.258 0.400
-  bore 76.269 51.571 0.615
+  bore 76.269 51.570 0.615
   bore 77.398 66.677 0.400
-  bore 77.796 45.871 0.400
+  bore 77.796 45.872 0.400
   bore 80.928 34.184 0.615
   bore 82.057 49.291 0.400
   bore 82.455 28.485 0.400
@@ -600,7 +607,7 @@ bore-switch-centres cryptodancer-Holes.svg e22 Bore { depth: 1.2, step: 0.25, di
   bore 87.114 11.098 0.400
   bore 89.187 76.772 0.615
   bore 90.315 91.879 0.400
-  bore 90.714 71.073 0.400
+  bore 90.714 71.074 0.400
   bore 91.374 14.517 0.400
   bore 93.846 59.386 0.615
   bore 94.974 74.493 0.400

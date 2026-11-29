@@ -252,10 +252,17 @@ fn cryptodancer_check() -> Result<()> {
     let config = FabConfig::from_file(&dir.join("cryptodancer.svg2gcode.toml"))?.relative_to(&dir);
     let report = check(&config)?;
 
-    assert!(report.lines().any(|l| l == "  1.000 x 170  drill-holes"));
-    // Between the side legs of the switches and their centres
+    // 170 pad holes and 102 vias
+    assert!(report.lines().any(|l| l == "  1.000 x 272  drill-holes"));
+    // Of the encoders
     assert!(report.lines().any(|l| l == "  2.100 x 2    -- not made by any job"));
+    assert!(report.contains("\nSlots in cryptodancer.drl:\n  1.500 x 4    drill-encoder-legs\n"));
     Ok(())
+}
+
+#[test]
+fn cryptodancer_drill_file() -> Result<()> {
+    check_drill_file("cryptodancer")
 }
 
 #[test]

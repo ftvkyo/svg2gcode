@@ -47,48 +47,40 @@ kind = "isolate"
 depth = 0
 clearance = 0
 
-# Drill holes
-[[jobs]]
-name = "drill-pads"
-input = "cryptodancer-B_Cu.svg"
-tool = "d09"
-kind = "drill"
-depth = 1.2
-diameter_min = 2.2
-diameter_max = 2.2
-
-# Drill more holes
+# Drill holes, vias included
 [[jobs]]
 name = "drill-holes"
-input = "cryptodancer-Holes.svg"
+input = "cryptodancer.drl"
 tool = "d09"
 kind = "drill"
 depth = 1.2
 diameter_min = 1.0
 diameter_max = 1.0
 
-# Drill holes for encoder legs
+# Drill slots for encoder legs
 [[jobs]]
 name = "drill-encoder-legs"
-input = "cryptodancer-User_1.svg"
+input = "cryptodancer.drl"
 tool = "d17"
 kind = "drill"
 depth = 1.2
+diameter_min = 1.5
+diameter_max = 1.6
 
 # Drill holes for side legs of keyswitches
 [[jobs]]
 name = "drill-switch-legs"
-input = "cryptodancer-Holes.svg"
+input = "cryptodancer.drl"
 tool = "d17"
 kind = "drill"
 depth = 1.2
-diameter_min = 1.6
+diameter_min = 1.7
 diameter_max = 1.8
 
 # Bore holes for central legs of keyswitches and for sockets
 [[jobs]]
 name = "bore-switch-centres"
-input = "cryptodancer-Holes.svg"
+input = "cryptodancer.drl"
 tool = "e22"
 kind = "bore"
 depth = 1.2
