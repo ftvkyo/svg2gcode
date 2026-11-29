@@ -19,6 +19,14 @@ impl Hole {
     }
 }
 
+/// A hole of `radius` swept from `start` to `end`.
+#[derive(Debug)]
+pub struct Slot {
+    pub start: Coord,
+    pub end: Coord,
+    pub radius: f64,
+}
+
 /// Bridges left standing on outside contours.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tabs {
