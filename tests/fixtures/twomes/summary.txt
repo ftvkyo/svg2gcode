@@ -1,0 +1,54 @@
+00 twomes-Edge_Cuts.svg EngraveContours { depth: 0.0, offset: 0.0 } V
+  rapid 149.055
+  plunges 2
+  depths none
+  cut 262.567
+  passes cw 1 ccw 1
+  area cw 1081.287 ccw 1067.505
+01 twomes-Holes.svg DrillCircles { depth: 1.6, radius_min: None, radius_max: Some(1.0) } Square { radius: 0.45 }
+  rapid 229.515
+  plunges 22
+  depths 1.600
+  drill 127.490 101.029
+  drill 127.490 103.569
+  drill 127.490 85.789
+  drill 127.490 88.329
+  drill 127.490 90.869
+  drill 127.490 93.409
+  drill 127.490 95.949
+  drill 127.490 98.489
+  drill 129.540 112.776
+  drill 134.540 112.776
+  drill 141.732 112.776
+  drill 146.732 112.776
+  drill 150.350 101.029
+  drill 150.350 103.569
+  drill 150.350 85.789
+  drill 150.350 88.329
+  drill 150.350 90.869
+  drill 150.350 93.409
+  drill 150.350 95.949
+  drill 150.350 98.489
+  drill 150.992 109.728
+  drill 152.792 109.728
+02 twomes-B_Cu.svg EngraveContours { depth: 0.1, offset: 0.2 } V
+  rapid 206.521
+  plunges 12
+  depths 0.100
+  cut 234.496
+  passes cw 11 ccw 1
+  area cw 820.575 ccw 0.119
+03 twomes-F_Cu.svg EngraveContours { depth: 0.1, offset: 0.2 } V
+  rapid 325.244
+  plunges 48
+  depths 0.100
+  cut 712.932
+  passes cw 21 ccw 27
+  area cw 563.055 ccw 33.625
+04 twomes-Edge_Cuts.svg CutContours { depth: 1.6, depth_per_pass: 0.4 } Square { radius: 1.5 }
+  rapid 147.464
+  plunges 1
+  depths 0.400 0.800 1.200 1.600
+  cut 562.911
+  passes cw 4 ccw 0
+  area cw 5115.348 ccw 0.000
