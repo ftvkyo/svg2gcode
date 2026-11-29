@@ -5,6 +5,10 @@ outdir = "tmp"
 resolution = 0.1
 safe_height = 2.5
 
+[board]
+outline = "twomes-Edge_Cuts.svg"
+flip = "x"
+
 [tools.v]
 shape = "v"
 angle = 30
@@ -24,11 +28,19 @@ diameter = 3.0
 feed = 200
 rpm = 8000
 
+# Drill the holes for the pins through the board into the spoilboard
+[[jobs]]
+name = "pins"
+tool = "e30"
+kind = "pins"
+depth = 2.5
+
 # Do a round tour to check alignment
 [[jobs]]
 name = "tour"
 input = "twomes-Edge_Cuts.svg"
 tool = "v"
+side = "bottom"
 kind = "isolate"
 depth = 0
 clearance = 0
@@ -38,6 +50,7 @@ clearance = 0
 name = "drill"
 input = "twomes-Holes.svg"
 tool = "d09"
+side = "bottom"
 kind = "drill"
 depth = 1.6
 diameter_max = 2.0
@@ -51,7 +64,7 @@ kind = "isolate"
 depth = 0.1
 clearance = 0.12
 
-# Engrave the copper traces on the front
+# Turn the board over onto the pins, then engrave the copper traces on the front
 [[jobs]]
 name = "copper-top"
 input = "twomes-F_Cu.svg"
@@ -67,6 +80,7 @@ deburr = true
 name = "edge"
 input = "twomes-Edge_Cuts.svg"
 tool = "e30"
+side = "top"
 kind = "cut"
 depth = 1.6
 step = 0.4

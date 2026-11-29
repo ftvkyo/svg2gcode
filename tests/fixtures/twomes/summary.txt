@@ -1,57 +1,64 @@
-tour twomes-Edge_Cuts.svg v Isolate { depth: 0.0, clearance: 0.0, width: None, deburr: false }
+pins - e30 None Pins { depth: 2.5 }
+  feed 200 rpm 8000
+  rapid 57.964
+  plunges 2
+  depths 2.500
+  drill -4.500 17.272
+  drill 35.615 17.272
+tour twomes-Edge_Cuts.svg v Some(Bottom) Isolate { depth: 0.0, clearance: 0.0, width: None, deburr: false }
   feed 240 rpm 12000
-  rapid 149.122
+  rapid 0.330
   plunges 2
   depths none
   cut 262.465
   passes cw 1 ccw 1
   area cw 1088.176 ccw 1060.972
-drill twomes-Holes.svg d09 Drill { depth: 1.6, diameter_min: None, diameter_max: Some(2.0) }
+drill twomes-Holes.svg d09 Some(Bottom) Drill { depth: 1.6, diameter_min: None, diameter_max: Some(2.0) }
   feed 200 rpm 8000
-  rapid 229.515
+  rapid 80.576
   plunges 22
   depths 1.600
-  drill 127.490 101.029
-  drill 127.490 103.569
-  drill 127.490 85.789
-  drill 127.490 88.329
-  drill 127.490 90.869
-  drill 127.490 93.409
-  drill 127.490 95.949
-  drill 127.490 98.489
-  drill 129.540 112.776
-  drill 134.540 112.776
-  drill 141.732 112.776
-  drill 146.732 112.776
-  drill 150.350 101.029
-  drill 150.350 103.569
-  drill 150.350 85.789
-  drill 150.350 88.329
-  drill 150.350 90.869
-  drill 150.350 93.409
-  drill 150.350 95.949
-  drill 150.350 98.489
-  drill 150.992 109.728
-  drill 152.792 109.728
-copper-bottom twomes-B_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: None, deburr: false }
+  drill 11.223 29.210
+  drill 18.415 29.210
+  drill 23.415 29.210
+  drill 27.033 12.383
+  drill 27.033 14.923
+  drill 27.033 17.463
+  drill 27.033 2.223
+  drill 27.033 20.003
+  drill 27.033 4.763
+  drill 27.033 7.303
+  drill 27.033 9.843
+  drill 27.675 26.162
+  drill 29.475 26.162
+  drill 4.173 12.383
+  drill 4.173 14.923
+  drill 4.173 17.463
+  drill 4.173 2.223
+  drill 4.173 20.003
+  drill 4.173 4.763
+  drill 4.173 7.303
+  drill 4.173 9.843
+  drill 6.223 29.210
+copper-bottom twomes-B_Cu.svg v Some(Bottom) Isolate { depth: 0.1, clearance: 0.12, width: None, deburr: false }
   feed 240 rpm 12000
-  rapid 206.421
+  rapid 57.479
   plunges 12
   depths 0.100
   cut 235.585
   passes cw 11 ccw 1
-  area cw 819.834 ccw 0.126
-copper-top twomes-F_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: Some(0.5), deburr: true }
+  area cw 819.833 ccw 0.126
+copper-top twomes-F_Cu.svg v Some(Top) Isolate { depth: 0.1, clearance: 0.12, width: Some(0.5), deburr: true }
   feed 240 rpm 12000
-  rapid 1035.106
+  rapid 908.847
   plunges 266
   depths 0.100
-  cut 4109.643
+  cut 4109.642
   passes cw 95 ccw 171
-  area cw 4217.196 ccw 874.888
-edge twomes-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4 }
+  area cw 4217.197 ccw 874.888
+edge twomes-Edge_Cuts.svg e30 Some(Top) Cut { depth: 1.6, step: 0.4 }
   feed 200 rpm 8000
-  rapid 147.464
+  rapid 1.500
   plunges 1
   depths 0.400 0.800 1.200 1.600
   cut 562.911
