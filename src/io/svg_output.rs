@@ -88,10 +88,12 @@ fn make_svg_holes(holes: &Vec<Hole>, fill: &str, view_box: &mut ViewBox) -> elem
     g_holes
 }
 
+/// The jobs as the machine sees them from above, with y up.
 pub fn make_svg(fds: &Vec<FabData>) -> Document {
     let mut view_box = ViewBox::new();
 
-    let mut doc = Document::new();
+    let mut machine = element::Group::new()
+        .set("transform", "scale(1 -1)");
 
     for data in fds {
         let g = match &data.operation {
@@ -101,10 +103,13 @@ pub fn make_svg(fds: &Vec<FabData>) -> Document {
             FabOperation::Boring { data: FabHoleData { holes, .. }, .. } => make_svg_holes(holes, "#893566FF", &mut view_box),
         };
 
-        doc = doc.add(g);
+        machine = machine.add(g);
     }
 
     view_box.add_margin(5.0);
+    let (x, y, w, h) = view_box.get();
 
-    doc.set("viewBox", view_box.get())
+    Document::new()
+        .set("viewBox", (x, -(y + h), w, h))
+        .add(machine)
 }
