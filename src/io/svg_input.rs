@@ -27,12 +27,13 @@ impl Style {
         Ok(parsed)
     }
 
-    /// The style of an element or group: its presentation attributes, overridden by its `style`.
-    pub fn from_attrs(attrs: &Attributes) -> Result<Self> {
+    /// The style of an element or group: its presentation attributes, overridden by `sheet`'s rules for it, overridden by its `style`.
+    pub fn from_attrs(name: &str, attrs: &Attributes, sheet: &StyleSheet) -> Result<Self> {
         let mut style = Self::default();
         for (key, val) in attrs {
             style.set(key, val)?;
         }
+        let style = style.overridden_by(sheet.style(name, attrs));
 
         Ok(match attrs.get("style") {
             Some(val) => style.overridden_by(Self::parse(val)?),
@@ -60,6 +61,99 @@ impl Style {
     }
 }
 
+
+/// A simple selector: a tag, classes and an id, like `path.track` or `#outline`.
+#[derive(Debug, PartialEq)]
+struct Selector {
+    tag: Option<String>,
+    id: Option<String>,
+    classes: Vec<String>,
+}
+
+impl Selector {
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if text.is_empty() || text.contains(|c: char| c.is_whitespace() || ">+~:[*".contains(c)) {
+            return None;
+        }
+
+        let mut selector = Self { tag: None, id: None, classes: vec![] };
+        let mut parts = text.split_inclusive(['.', '#']).peekable();
+
+        // `split_inclusive` keeps each delimiter at the end of the part before it
+        let mut kind = None;
+        while let Some(part) = parts.next() {
+            let (name, next) = match part.strip_suffix(['.', '#']) {
+                Some(name) => (name, part.chars().last()),
+                None => (part, None),
+            };
+            match kind {
+                None if !name.is_empty() => selector.tag = Some(name.to_string()),
+                None => {},
+                Some('.') if !name.is_empty() => selector.classes.push(name.to_string()),
+                Some('#') if !name.is_empty() => selector.id = Some(name.to_string()),
+                _ => return None,
+            }
+            kind = next;
+            if kind.is_some() && parts.peek().is_none() {
+                return None;
+            }
+        }
+
+        Some(selector)
+    }
+
+    fn matches(&self, name: &str, attrs: &Attributes) -> bool {
+        let classes: Vec<&str> = attrs.get("class").map_or(vec![], |c| c.split_whitespace().collect());
+        self.tag.as_deref().is_none_or(|t| t == name)
+            && self.id.as_deref().is_none_or(|id| attrs.get("id").is_some_and(|v| v.to_string() == id))
+            && self.classes.iter().all(|c| classes.contains(&c.as_str()))
+    }
+
+    fn specificity(&self) -> (usize, usize, usize) {
+        (self.id.is_some() as usize, self.classes.len(), self.tag.is_some() as usize)
+    }
+}
+
+/// The rules of `<style>` elements with simple selectors.
+#[derive(Debug, Default)]
+pub struct StyleSheet {
+    rules: Vec<(Selector, Style)>,
+}
+
+impl StyleSheet {
+    pub fn add(&mut self, css: &str) -> Result<()> {
+        let mut css = css.replace("<![CDATA[", "").replace("]]>", "");
+        while let Some(start) = css.find("/*") {
+            let end = css[start..].find("*/").map_or(css.len(), |e| start + e + 2);
+            css.replace_range(start..end, "");
+        }
+
+        for rule in css.split('}') {
+            let Some((selectors, declarations)) = rule.split_once('{') else {
+                ensure!(rule.trim().is_empty(), "Malformed CSS near {:?}", rule.trim());
+                continue;
+            };
+
+            let style = Style::parse(declarations)?;
+            for selector in selectors.split(',') {
+                match Selector::parse(selector) {
+                    Some(selector) => self.rules.push((selector, style)),
+                    None => warn!("CSS selector {:?} is not supported, skipping its rule", selector.trim()),
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// The style the rules give an element: more specific rules win, and later ones among equals.
+    pub fn style(&self, name: &str, attrs: &Attributes) -> Style {
+        let mut matching: Vec<_> = self.rules.iter().enumerate().filter(|(_, (s, _))| s.matches(name, attrs)).collect();
+        matching.sort_by_key(|(i, (s, _))| (s.specificity(), *i));
+        matching.into_iter().fold(Style::default(), |style, (_, (_, rule))| style.overridden_by(*rule))
+    }
+}
 
 /// An SVG transform list, like `translate(10 0) rotate(90)`.
 pub fn parse_transform(text: &str) -> Result<AffineTransform> {
@@ -121,8 +215,7 @@ impl SvgContext {
         self.transforms.last().copied().unwrap_or_else(AffineTransform::identity)
     }
 
-    pub fn group_push(&mut self, attrs: &Attributes) -> Result<()> {
-        let style = Style::from_attrs(attrs)?;
+    pub fn group_push(&mut self, attrs: &Attributes, style: Style) -> Result<()> {
         let mut transform = self.transform();
 
         for (attr, val) in attrs {
@@ -676,6 +769,7 @@ struct Reader<'a, 'l> {
     ids: HashMap<String, RangeInclusive<usize>>,
     /// The elements `<use>` is reading, to catch it referring back to itself.
     using: Vec<String>,
+    sheet: StyleSheet,
     ctx: SvgContext,
     shapes: SvgPrimitives,
     resolution: f64,
@@ -702,9 +796,9 @@ impl Reader<'_, '_> {
                 | Event::Tag(tag::Title, ..)
                 | Event::Tag(tag::Definitions | tag::Symbol, tag::Type::Empty, ..) => {},
 
-                /* Skip what is only drawn through <use> */
+                /* Skip style sheets, read up front, and what is only drawn through <use> */
 
-                Event::Tag(tag::Definitions | tag::Symbol, tag::Type::Start, ..) => {
+                Event::Tag(tag::Style | tag::Definitions | tag::Symbol, tag::Type::Start, ..) => {
                     i = element_end(events, i)?;
                 },
 
@@ -715,7 +809,7 @@ impl Reader<'_, '_> {
                 /* Handle group opening and closing */
 
                 Event::Tag(tag::Group, tag::Type::Start, attrs) => {
-                    self.ctx.group_push(attrs)?;
+                    self.ctx.group_push(attrs, Style::from_attrs("g", attrs, &self.sheet)?)?;
                 },
                 Event::Tag(tag::Group, tag::Type::End, ..) => {
                     self.ctx.group_pop()?;
@@ -729,7 +823,7 @@ impl Reader<'_, '_> {
                         name => shape_path(name, attrs)?,
                     };
                     let data = path::Data::parse(&data)?;
-                    let style = Style::from_attrs(attrs)?;
+                    let style = Style::from_attrs(name, attrs, &self.sheet)?;
                     let transform = element_transform(&self.ctx, attrs)?;
 
                     if let Err(err) = self.shapes.add_from_path(&self.ctx, data, &style, &transform, resolution) {
@@ -744,7 +838,7 @@ impl Reader<'_, '_> {
                     let cx = number(attrs, "cx")?.unwrap_or(0.0);
                     let cy = number(attrs, "cy")?.unwrap_or(0.0);
                     let r = number(attrs, "r")?.context("No 'r' on circle")?;
-                    let style = Style::from_attrs(attrs)?;
+                    let style = Style::from_attrs("circle", attrs, &self.sheet)?;
 
                     self.shapes.add_circle(Coord { x: cx, y: cy }, r, self.ctx.is_filled(&style), self.ctx.get_stroke_width(&style).ok(), &transform, resolution)?;
                 },
@@ -796,7 +890,7 @@ impl Reader<'_, '_> {
             _ => range,
         };
 
-        self.ctx.group_push(&group)?;
+        self.ctx.group_push(&group, Style::from_attrs("use", attrs, &self.sheet)?)?;
         self.using.push(id);
         self.read(range)?;
         self.using.pop();
@@ -815,10 +909,18 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
         }
     }
 
+    let mut sheet = StyleSheet::default();
+    for pair in events.windows(2) {
+        if let [Event::Tag(tag::Style, tag::Type::Start, _), Event::Text(css)] = pair {
+            sheet.add(css)?;
+        }
+    }
+
     let mut reader = Reader {
         events: &events,
         ids,
         using: vec![],
+        sheet,
         ctx: SvgContext::new(),
         shapes: SvgPrimitives::new(),
         resolution,
@@ -945,6 +1047,35 @@ mod tests {
     }
 
     #[test]
+    fn selectors() {
+        let parse = |s| Selector::parse(s).map(|s| (s.tag, s.id, s.classes));
+        assert_eq!(parse("path.track.wide"), Some((Some("path".into()), None, vec!["track".into(), "wide".into()])));
+        assert_eq!(parse("#edge"), Some((None, Some("edge".into()), vec![])));
+        assert_eq!(parse("g path"), None);
+        assert_eq!(parse("a:hover"), None);
+        assert_eq!(parse("path."), None);
+    }
+
+    #[test]
+    fn style_sheets() {
+        let width = |body: &str| {
+            let text = format!(r#"<svg><style>/* tracks */ path {{ stroke-width: 1 }} .thin, #x {{ stroke-width: 0.1 }}
+                path.thin {{ stroke-width: 0.2 }}</style><g stroke-width="5">{body}</g></svg>"#);
+            let area = process_svg(svg::read(&text).unwrap(), 0.01).unwrap().polygons(0.01).unsigned_area();
+
+            // A unit long stroke with round caps
+            [0.1, 0.2, 1.0, 3.0, 5.0].into_iter().find(|w| (area - (w + PI * w * w / 4.0)).abs() < 1e-2 * w)
+        };
+
+        assert_eq!(width(r#"<path d="M0 0 L1 0"/>"#), Some(1.0));
+        assert_eq!(width(r#"<path class="thin" d="M0 0 L1 0"/>"#), Some(0.2));
+        assert_eq!(width(r#"<path class="thin" stroke-width="3" d="M0 0 L1 0"/>"#), Some(0.2));
+        assert_eq!(width(r#"<path class="thin" style="stroke-width:3" d="M0 0 L1 0"/>"#), Some(3.0));
+        assert_eq!(width(r#"<line class="thin" x2="1"/>"#), Some(0.1));
+        assert_eq!(width(r#"<line x2="1"/>"#), Some(5.0));
+    }
+
+    #[test]
     fn element_stroke_width() {
         let text = r#"<svg><g style="stroke-width:0.1"><path style="stroke-width:1" d="M0 0 L10 0"/></g></svg>"#;
         let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
@@ -962,7 +1093,8 @@ mod tests {
     #[test]
     fn smooth_curves() {
         let mut ctx = SvgContext::new();
-        ctx.group_push(&Attributes::from([("style".into(), "stroke-width:0.1".into())])).unwrap();
+        let attrs = Attributes::from([("style".into(), "stroke-width:0.1".into())]);
+        ctx.group_push(&attrs, Style::from_attrs("g", &attrs, &StyleSheet::default()).unwrap()).unwrap();
 
         // Each pair describes the same curve
         let pairs = [
