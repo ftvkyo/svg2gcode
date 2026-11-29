@@ -12,3 +12,6 @@ log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 svg = "0.18"
 toml = "1"
+
+[dev-dependencies]
+resvg = { version = "0.50", default-features = false }

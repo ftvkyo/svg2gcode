@@ -2,6 +2,7 @@ mod concept;
 mod fixtures;
 mod generated;
 mod stress;
+mod visual;
 
 use std::path::Path;
 
