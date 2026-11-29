@@ -7,6 +7,27 @@ use svg::{node::element::{path, tag}, parser::Event, Parser};
 
 use crate::{fab::Hole, shape::{flatten_arc, flatten_cubic, flatten_quadratic, Circle, IntoPolygon, ThickLineString}};
 
+fn parse_stroke_width(style: &str) -> Result<Option<f64>> {
+    let mut stroke_width = None;
+
+    for prop in style.split(";") {
+        if let Some((prop_key, prop_val)) = prop.split_once(":") {
+            let prop_key = prop_key.trim();
+            let prop_val = prop_val.trim();
+
+            match prop_key {
+                "stroke-width" => {
+                    stroke_width = Some(prop_val.parse()?);
+                },
+                _ => {}
+            }
+        }
+    }
+
+    Ok(stroke_width)
+}
+
+
 pub struct SvgContext {
     stroke_width: Vec<Option<f64>>,
     transformed: Vec<bool>,
@@ -27,19 +48,7 @@ impl SvgContext {
         for (attr, val) in attrs {
             match attr.as_str() {
                 "style" => {
-                    for prop in val.split(";") {
-                        if let Some((prop_key, prop_val)) = prop.split_once(":") {
-                            let prop_key = prop_key.trim();
-                            let prop_val = prop_val.trim();
-
-                            match prop_key {
-                                "stroke-width" => {
-                                    stroke_width = Some(prop_val.parse()?);
-                                },
-                                _ => {}
-                            }
-                        }
-                    }
+                    stroke_width = parse_stroke_width(val)?;
                 },
                 "transform" => {
                     transformed = *val != "translate(0 0) scale(1 1)";
@@ -67,7 +76,11 @@ impl SvgContext {
         self.transformed.iter().any(|x| *x)
     }
 
-    pub fn get_stroke_width(&self) -> Result<f64> {
+    pub fn get_stroke_width(&self, element_style: Option<&str>) -> Result<f64> {
+        if let Some(val) = element_style.map(parse_stroke_width).transpose()?.flatten() {
+            return Ok(val);
+        }
+
         let val = self.stroke_width.iter().filter_map(|x| *x).last();
         if let Some(val) = val {
             return Ok(val);
@@ -195,7 +208,7 @@ impl SvgPrimitives {
         self.lines = new_lines;
     }
 
-    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, resolution: f64) -> Result<()> {
+    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, style: Option<&str>, resolution: f64) -> Result<()> {
         let mut builder = PathBuilder::new();
         let mut cubic_control: Option<Coord> = None;
         let mut quadratic_control: Option<Coord> = None;
@@ -334,8 +347,7 @@ impl SvgPrimitives {
             }
         }
 
-        // TODO: handle stroke width set on the elements themselves
-        let width = ctx.get_stroke_width()?;
+        let width = ctx.get_stroke_width(style)?;
 
         if let Some(center) = builder.dot() {
             self.polygons.push(Circle::new(center, width / 2.0).into_polygon(resolution));
@@ -412,7 +424,7 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
                 let data = attrs.get("d").context("No 'd' on a path")?;
                 let data = path::Data::parse(data)?;
 
-                if let Err(err) = shapes.add_from_path(&ctx, data, resolution) {
+                if let Err(err) = shapes.add_from_path(&ctx, data, attrs.get("style").map(|s| s.as_ref()), resolution) {
                     error!("Error processing {event:?}, skipping it:\n{err}");
                 }
             },
@@ -476,6 +488,14 @@ mod tests {
     }
 
     #[test]
+    fn element_stroke_width() {
+        let text = r#"<svg><g style="stroke-width:0.1"><path style="stroke-width:1" d="M0 0 L10 0"/></g></svg>"#;
+        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
+
+        assert!((polygons.unsigned_area() - (10.0 + PI * 0.25)).abs() < 0.01);
+    }
+
+    #[test]
     fn group_class() {
         let text = r#"<svg><g style="stroke-width:0.3"><g class="stroked-text"><path d="M56 58.7 L57 60.7"/></g></g></svg>"#;
         let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
@@ -498,7 +518,7 @@ mod tests {
 
         let line = |d| {
             let mut shapes = SvgPrimitives::new();
-            shapes.add_from_path(&ctx, path::Data::parse(d).unwrap(), 0.1).unwrap();
+            shapes.add_from_path(&ctx, path::Data::parse(d).unwrap(), None, 0.1).unwrap();
             shapes.lines.pop().unwrap()
         };
 
@@ -546,7 +566,7 @@ mod tests {
         let mut shapes = SvgPrimitives::new();
         let data = path::Data::parse("M0 0 L1 0 L1 1 Z M2 2 L3 2 L3 3 Z").unwrap();
 
-        assert!(shapes.add_from_path(&SvgContext::new(), data, 0.1).is_err());
+        assert!(shapes.add_from_path(&SvgContext::new(), data, None, 0.1).is_err());
         assert!(shapes.polygons.is_empty());
     }
 
