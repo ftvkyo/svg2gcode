@@ -1,0 +1,219 @@
+//! Whole boards from `tests/fixtures/`, run job by job.
+//! Each job's G-code is summarised and compared against the board's `summary.txt`.
+//! `BLESS=1 cargo test` rewrites the summaries instead.
+//! The G-code and the overview SVG land in `tmp/test-output/fixture-<board>/`.
+
+use std::{collections::BTreeSet, fmt::Write, path::Path};
+
+use anyhow::{bail, Context, Result};
+use geo::{Area, Coord, LineString, Polygon, Vector2DOps};
+
+use super::*;
+use crate::{config::FabConfig, io::gcode::make_gcode};
+
+
+/// What a job's G-code does, independent of the order and the formatting of its moves.
+#[derive(Default)]
+struct GCodeSummary {
+    rapid: f64,
+    cut: f64,
+    plunges: usize,
+    depths: BTreeSet<String>,
+    passes_cw: usize,
+    passes_ccw: usize,
+    area_cw: f64,
+    area_ccw: f64,
+    drills: BTreeSet<String>,
+    bores: BTreeSet<String>,
+}
+
+fn word(line: &str, letter: char) -> Option<f64> {
+    line.split_whitespace()
+        .find_map(|w| w.strip_prefix(letter))
+        .and_then(|v| v.parse().ok())
+}
+
+impl GCodeSummary {
+    fn new(gcode: &str) -> Result<Self> {
+        let mut summary = Self::default();
+
+        let mut now = Coord { x: 0.0, y: 0.0 };
+        let mut z = f64::INFINITY;
+        let mut pass: Vec<Coord> = vec![];
+        let mut pass_moved = false;
+
+        let end_pass = |summary: &mut Self, pass: &mut Vec<Coord>| {
+            if pass.len() > 2 {
+                let area = Polygon::new(LineString::from(std::mem::take(pass)), vec![]).signed_area();
+                if area < 0.0 {
+                    summary.passes_cw += 1;
+                    summary.area_cw -= area;
+                } else {
+                    summary.passes_ccw += 1;
+                    summary.area_ccw += area;
+                }
+            }
+            pass.clear();
+        };
+
+        for line in gcode.lines() {
+            let next = Coord {
+                x: word(line, 'X').unwrap_or(now.x),
+                y: word(line, 'Y').unwrap_or(now.y),
+            };
+            let next_z = word(line, 'Z').unwrap_or(z);
+
+            match line.split_whitespace().next() {
+                Some("G0") => {
+                    if z <= 0.0 && next_z > 0.0 {
+                        end_pass(&mut summary, &mut pass);
+                        if !pass_moved {
+                            summary.drills.insert(format!("{:.3} {:.3}", now.x, now.y));
+                        }
+                    }
+                    summary.rapid += (next - now).magnitude();
+                },
+                Some("G1") => {
+                    if line.contains('Z') {
+                        if z > 0.0 && next_z <= 0.0 {
+                            summary.plunges += 1;
+                            pass_moved = false;
+                        }
+                        end_pass(&mut summary, &mut pass);
+                        pass.push(next);
+                        if next_z < 0.0 {
+                            summary.depths.insert(format!("{:.3}", -next_z));
+                        }
+                    } else if line.contains('X') {
+                        summary.cut += (next - now).magnitude();
+                        pass.push(next);
+                        pass_moved = true;
+                    }
+                },
+                Some("G3") => {
+                    let offset = Coord { x: word(line, 'I').context("G3 without I")?, y: word(line, 'J').context("G3 without J")? };
+                    let center = now + offset;
+                    if line.contains('Z') {
+                        summary.bores.insert(format!("{:.3} {:.3} {:.3}", center.x, center.y, offset.magnitude()));
+                        summary.depths.insert(format!("{:.3}", -next_z));
+                    }
+                    pass_moved = true;
+                },
+                Some("G90" | "G21" | "G17" | "M3" | "M5" | "M2") => {},
+                Some(w) if w.starts_with('S') => {},
+                other => bail!("unexpected G-code line {other:?}"),
+            }
+
+            now = next;
+            z = next_z;
+        }
+
+        Ok(summary)
+    }
+
+    fn write(&self, out: &mut String) {
+        let depths: Vec<_> = self.depths.iter().map(String::as_str).collect();
+
+        writeln!(out, "  rapid {:.3}", self.rapid).unwrap();
+        writeln!(out, "  plunges {}", self.plunges).unwrap();
+        writeln!(out, "  depths {}", if depths.is_empty() { "none".into() } else { depths.join(" ") }).unwrap();
+        if self.passes_cw + self.passes_ccw > 0 {
+            writeln!(out, "  cut {:.3}", self.cut).unwrap();
+            writeln!(out, "  passes cw {} ccw {}", self.passes_cw, self.passes_ccw).unwrap();
+            writeln!(out, "  area cw {:.3} ccw {:.3}", self.area_cw, self.area_ccw).unwrap();
+        }
+        for drill in &self.drills {
+            writeln!(out, "  drill {drill}").unwrap();
+        }
+        for bore in &self.bores {
+            writeln!(out, "  bore {bore}").unwrap();
+        }
+    }
+}
+
+
+/// Lines that differ, comparing numbers within `tolerance` and everything else exactly.
+fn diff(expected: &str, actual: &str, tolerance: f64) -> Vec<String> {
+    let same_token = |a: &str, b: &str| match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(a), Ok(b)) => (a - b).abs() <= tolerance,
+        _ => a == b,
+    };
+
+    let same_line = |a: &str, b: &str| {
+        let (a, b): (Vec<_>, Vec<_>) = (a.split_whitespace().collect(), b.split_whitespace().collect());
+        a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same_token(a, b))
+    };
+
+    let (expected, actual): (Vec<_>, Vec<_>) = (expected.lines().collect(), actual.lines().collect());
+
+    let mut diffs = vec![];
+    for i in 0..expected.len().max(actual.len()) {
+        let (e, a) = (expected.get(i).copied().unwrap_or(""), actual.get(i).copied().unwrap_or(""));
+        if !same_line(e, a) {
+            diffs.push(format!("line {}: expected {e:?}, got {a:?}", i + 1));
+        }
+    }
+    diffs
+}
+
+fn check_board(board: &str) -> Result<()> {
+    init_test_logger();
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(board);
+    let outdir = Path::new(OUTDIR).join(format!("fixture-{board}"));
+    ensure_dir(&outdir)?;
+
+    let config_path = dir.join(format!("{board}.toml"));
+    let config = FabConfig::from_file(&config_path)?.relative_to(&dir);
+
+    let mut summary = String::new();
+    let mut fds = vec![];
+
+    for (i, job) in config.jobs.into_iter().enumerate() {
+        let input = job.input.file_name().unwrap().to_string_lossy().into_owned();
+        writeln!(summary, "{i:02} {input} {:?} {:?}", job.job, job.bit)?;
+
+        let mut content = String::new();
+        let parser = svg::open(&job.input, &mut content)?;
+        let primitives = process_svg(parser, config.shared.resolution)?;
+        let fd = FabData::new(&config.shared, job, primitives)?;
+
+        let gcode = make_gcode(&config.shared, &fd);
+        std::fs::write(outdir.join(format!("{board}-{i:02}.ngc")), &gcode)?;
+        GCodeSummary::new(&gcode)?.write(&mut summary);
+
+        fds.push(fd);
+    }
+
+    svg::save(outdir.join(format!("{board}.svg")), &make_svg(&fds))?;
+    std::fs::write(outdir.join("summary.txt"), &summary)?;
+
+    let expected_path = dir.join("summary.txt");
+    if std::env::var_os("BLESS").is_some() {
+        std::fs::write(&expected_path, &summary)?;
+        return Ok(());
+    }
+
+    let expected = std::fs::read_to_string(&expected_path)
+        .with_context(|| format!("no {expected_path:?}, run with BLESS=1 to create it"))?;
+
+    let diffs = diff(&expected, &summary, 0.002);
+    let shown = diffs.iter().take(10).cloned().collect::<Vec<_>>().join("\n");
+    ensure!(diffs.is_empty(), "{board} differs from its summary in {} lines, BLESS=1 accepts the change:\n{shown}", diffs.len());
+
+    Ok(())
+}
+
+
+#[test]
+fn cryptodancer() -> Result<()> {
+    check_board("cryptodancer")
+}
+
+#[test]
+fn summary_diff() {
+    assert!(diff("rapid 1.000\n", "rapid 1.001\n", 0.002).is_empty());
+    assert_eq!(diff("rapid 1.000\n", "rapid 1.003\n", 0.002).len(), 1);
+    assert_eq!(diff("drill 1 2\n", "drill 1 2\ndrill 3 4\n", 0.002).len(), 1);
+    assert_eq!(diff("passes cw 1\n", "passes ccw 1\n", 0.002).len(), 1);
+}

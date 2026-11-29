@@ -1,4 +1,5 @@
 mod concept;
+mod fixtures;
 mod generated;
 mod stress;
 
