@@ -1,10 +1,12 @@
 mod arc;
+mod bezier;
 mod circle;
 mod line;
 
 use geo::{Coord, Polygon};
 
 pub use arc::*;
+pub use bezier::*;
 pub use circle::*;
 pub use line::*;
 

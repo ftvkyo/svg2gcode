@@ -4,7 +4,7 @@ use log::warn;
 use super::{IntoPolygon, EPSILON};
 
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ThickLineString {
     inner: LineString,
     thickness: f64,

@@ -5,7 +5,7 @@ use geo::{Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
 use log::{error, warn};
 use svg::{node::element::{path, tag}, parser::Event, Parser};
 
-use crate::{fab::Hole, shape::{flatten_arc, Circle, IntoPolygon, ThickLineString}};
+use crate::{fab::Hole, shape::{flatten_arc, flatten_cubic, flatten_quadratic, Circle, IntoPolygon, ThickLineString}};
 
 pub struct SvgContext {
     stroke_width: Vec<Option<f64>>,
@@ -183,10 +183,28 @@ impl SvgPrimitives {
 
     pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, resolution: f64) -> Result<()> {
         let mut builder = PathBuilder::new();
+        let mut cubic_control: Option<Coord> = None;
+        let mut quadratic_control: Option<Coord> = None;
 
         let mut commands = path_data.iter();
         while let Some(command) = commands.next() {
             use svg::node::element::path::{Command::*, Position::*};
+
+            let point = |position, from: Coord, x: f32, y: f32| {
+                let p = Coord { x: x as f64, y: y as f64 };
+                match position {
+                    Absolute => p,
+                    Relative => from + p,
+                }
+            };
+
+            // Smooth curves only reflect the control point of a directly preceding curve of the same kind
+            if !matches!(command, CubicCurve(..) | SmoothCubicCurve(..)) {
+                cubic_control = None;
+            }
+            if !matches!(command, QuadraticCurve(..) | SmoothQuadraticCurve(..)) {
+                quadratic_control = None;
+            }
 
             match command {
                 | &Move(_, ref params)
@@ -239,14 +257,65 @@ impl SvgPrimitives {
                         builder = builder.lineto(pts.into_iter())?;
                     }
                 },
+                &CubicCurve(position, ref params) => {
+                    ensure!(params.len() % 6 == 0);
+                    for p in params.chunks(6) {
+                        let &[x1, y1, x2, y2, x, y] = p else { unreachable!() };
+
+                        let from = builder.get_position()?;
+                        let c1 = point(position, from, x1, y1);
+                        let c2 = point(position, from, x2, y2);
+                        let to = point(position, from, x, y);
+
+                        builder = builder.lineto(flatten_cubic(from, c1, c2, to, resolution).into_iter())?;
+                        cubic_control = Some(c2);
+                    }
+                },
+                &SmoothCubicCurve(position, ref params) => {
+                    ensure!(params.len() % 4 == 0);
+                    for p in params.chunks(4) {
+                        let &[x2, y2, x, y] = p else { unreachable!() };
+
+                        let from = builder.get_position()?;
+                        let c1 = cubic_control.map_or(from, |c| from * 2.0 - c);
+                        let c2 = point(position, from, x2, y2);
+                        let to = point(position, from, x, y);
+
+                        builder = builder.lineto(flatten_cubic(from, c1, c2, to, resolution).into_iter())?;
+                        cubic_control = Some(c2);
+                    }
+                },
+                &QuadraticCurve(position, ref params) => {
+                    ensure!(params.len() % 4 == 0);
+                    for p in params.chunks(4) {
+                        let &[x1, y1, x, y] = p else { unreachable!() };
+
+                        let from = builder.get_position()?;
+                        let c = point(position, from, x1, y1);
+                        let to = point(position, from, x, y);
+
+                        builder = builder.lineto(flatten_quadratic(from, c, to, resolution).into_iter())?;
+                        quadratic_control = Some(c);
+                    }
+                },
+                &SmoothQuadraticCurve(position, ref params) => {
+                    ensure!(params.len() % 2 == 0);
+                    for p in params.chunks(2) {
+                        let &[x, y] = p else { unreachable!() };
+
+                        let from = builder.get_position()?;
+                        let c = quadratic_control.map_or(from, |c| from * 2.0 - c);
+                        let to = point(position, from, x, y);
+
+                        builder = builder.lineto(flatten_quadratic(from, c, to, resolution).into_iter())?;
+                        quadratic_control = Some(c);
+                    }
+                },
                 &Close => {
                     ensure!(commands.next().is_none(), "Multiple subpaths are not supported");
                     let polygon = builder.close()?;
                     self.polygons.push(polygon);
                     return Ok(());
-                },
-                command => {
-                    bail!("Unsupported path command {command:?}");
                 },
             }
         }
@@ -383,6 +452,31 @@ mod tests {
         let text = r#"<svg><g style="stroke-width:0.3"><g class="stroked-text"><path d="M56 58.7 L57 60.7"/></g></g></svg>"#;
         let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
         assert_eq!(shapes.lines.len(), 1);
+    }
+
+    #[test]
+    fn smooth_curves() {
+        let mut ctx = SvgContext::new();
+        ctx.group_push(&HashMap::from([("style".into(), "stroke-width:0.1".into())])).unwrap();
+
+        // Each pair describes the same curve
+        let pairs = [
+            ("M0 0 C0 1 1 2 2 2 C3 2 4 1 4 0", "M0 0 C0 1 1 2 2 2 S4 1 4 0"),
+            ("M0 0 c0 1 1 2 2 2 c1 0 2 -1 2 -2", "M0 0 c0 1 1 2 2 2 s2 -1 2 -2"),
+            ("M0 0 Q1 2 2 2 Q3 2 4 0", "M0 0 Q1 2 2 2 T4 0"),
+            ("M0 0 q1 2 2 2 t2 -2", "M0 0 Q1 2 2 2 Q3 2 4 0"),
+            ("M0 0 L1 0 Q1 0 2 1", "M0 0 L1 0 T2 1"),
+        ];
+
+        let line = |d| {
+            let mut shapes = SvgPrimitives::new();
+            shapes.add_from_path(&ctx, path::Data::parse(d).unwrap(), 0.1).unwrap();
+            shapes.lines.pop().unwrap()
+        };
+
+        for (a, b) in pairs {
+            assert_eq!(line(a), line(b), "{a} vs {b}");
+        }
     }
 
     #[test]
