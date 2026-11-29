@@ -319,6 +319,12 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
                 shapes.add_circle(Coord { x: cx, y: cy }, r)?;
             },
 
+            /* Handle parser errors */
+
+            Event::Error(err) => {
+                bail!("Failed to parse the SVG: {err}");
+            },
+
             /* Everything else is not supported */
 
             event => {
@@ -328,4 +334,16 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
     }
 
     Ok(shapes)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parser_error() {
+        let parser = svg::read(r#"<svg><path d="M0 0 L1 0 L1 1 Z"#).unwrap();
+        assert!(process_svg(parser, 0.1).is_err());
+    }
 }
