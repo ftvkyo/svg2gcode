@@ -1,4 +1,4 @@
-use geo::{algorithm::buffer::{BufferStyle, LineCap, LineJoin}, Area, Buffer, Euclidean, Length, LineString, Polygon, Vector2DOps};
+use geo::{algorithm::buffer::{BufferStyle, LineCap, LineJoin}, Area, Buffer, Coord, Euclidean, Length, LineString, Polygon, Vector2DOps};
 use log::warn;
 
 use super::{IntoPolygon, EPSILON};
@@ -20,6 +20,18 @@ impl ThickLineString {
             inner: line,
             thickness,
         }
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        let a = &self.inner.0;
+        let b = &other.inner.0;
+
+        if (self.thickness - other.thickness).abs() > EPSILON || a.len() != b.len() {
+            return false;
+        }
+
+        let close = |(p, q): (&Coord, &Coord)| (*p - *q).magnitude() < EPSILON;
+        a.iter().zip(b.iter()).all(close) || a.iter().zip(b.iter().rev()).all(close)
     }
 
     pub fn can_join(&self, other: &Self) -> bool {
@@ -100,7 +112,7 @@ impl IntoPolygon for ThickLineString {
 mod tests {
     use std::f64::consts::PI;
 
-    use geo::{line_string, Coord};
+    use geo::line_string;
 
     use crate::tests::init_test_logger;
 
@@ -130,6 +142,19 @@ fn thick_line_vertices() {
 
     let area = p1.unsigned_area();
     assert!((area - (0.02 + PI * 0.01 * 0.01)).abs() < 1e-4, "Got {area}");
+}
+
+#[test]
+fn thick_line_same() {
+    let l1 = ThickLineString::new(line_string![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 1.0, y: 1.0)], 0.1);
+    let l2 = ThickLineString::new(line_string![(x: 1.0, y: 1.0), (x: 1.0, y: 0.0), (x: 0.0, y: 0.0)], 0.1);
+    let l3 = ThickLineString::new(line_string![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 1.0, y: 1.0)], 0.2);
+    let l4 = ThickLineString::new(line_string![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0)], 0.1);
+
+    assert!(l1.is_same(&l1));
+    assert!(l1.is_same(&l2));
+    assert!(!l1.is_same(&l3));
+    assert!(!l1.is_same(&l4));
 }
 
 #[test]

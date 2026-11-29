@@ -161,6 +161,11 @@ impl SvgPrimitives {
     }
 
     fn add_line(&mut self, line_new: ThickLineString) {
+        // Joining a duplicate would fold both into a zero-area loop
+        if self.lines.iter().any(|line| line.is_same(&line_new)) {
+            return;
+        }
+
         for line in &mut self.lines {
             if line.can_join(&line_new) {
                 line.join(line_new);
@@ -507,6 +512,15 @@ mod tests {
         assert!(shapes.circles.is_empty());
         assert_eq!(shapes.polygons.len(), 1);
         assert!((shapes.polygons[0].unsigned_area() - PI * 0.25 * 0.25).abs() < 0.01);
+    }
+
+    #[test]
+    fn duplicate_stroke() {
+        let text = r#"<svg><g style="stroke-width:1.5">
+            <path d="M163.65 104 L164.35 104"/><path d="M164.35 104 L163.65 104"/></g></svg>"#;
+        let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
+
+        assert!(shapes.polygons(0.1).unsigned_area() > 2.5);
     }
 
     #[test]
