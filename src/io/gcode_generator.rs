@@ -75,7 +75,7 @@ impl GCodeGenerator {
 
     pub fn disengage(&mut self) {
         always_assert_eq!(self.state, SpinningEngaged);
-        self.actions.push(format!("G1 Z{:.4}", self.safe_height));
+        self.actions.push(format!("G0 Z{:.4}", self.safe_height));
         self.state = SpinningDisengaged;
     }
 
