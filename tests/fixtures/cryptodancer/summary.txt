@@ -615,7 +615,7 @@ copper-bottom cryptodancer-B_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, wid
   cut 11420.996
   passes cw 154 ccw 0
   area cw 6136.533 ccw 0.000
-edge cryptodancer-Edge_Cuts.svg e30 Cut { depth: 1.2, step: 0.25 }
+edge cryptodancer-Edge_Cuts.svg e30 Cut { depth: 1.2, step: 0.25, tabs: None }
   feed 200 rpm 8000
   rapid 18.446
   plunges 1

@@ -19,10 +19,21 @@ impl Hole {
     }
 }
 
+/// Bridges left standing on outside contours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tabs {
+    pub count: usize,
+    /// Length of each tab along the tool's path, so wider than the tab by the tool's diameter.
+    pub length: f64,
+    /// Depth of the tabs' top below the surface.
+    pub depth: f64,
+}
+
 #[derive(Debug)]
 pub struct FabContourData {
     pub contours: Vec<LineString>,
     pub depths: Vec<f64>,
+    pub tabs: Option<Tabs>,
 }
 
 impl FabContourData {
@@ -66,6 +77,7 @@ impl FabContourData {
         Self {
             contours,
             depths,
+            tabs: None,
         }
     }
 
@@ -74,6 +86,7 @@ impl FabContourData {
         Self {
             contours: self.contours.iter().map(|c| c.0.iter().rev().copied().collect()).collect(),
             depths: self.depths.clone(),
+            tabs: self.tabs,
         }
     }
 }
@@ -128,7 +141,7 @@ impl FabOperation {
         Self::Engrave(rings)
     }
 
-    pub fn cut(polygons: MultiPolygon, depth: f64, depth_per_pass: f64, bit_radius: f64, resolution: f64) -> Self {
+    pub fn cut(polygons: MultiPolygon, depth: f64, depth_per_pass: f64, bit_radius: f64, tabs: Option<Tabs>, resolution: f64) -> Self {
         let passes = (depth / depth_per_pass - EPSILON).ceil().max(1.0) as usize;
 
         debug!("Cutting in {passes} passes: depth {depth}, depth_per_pass: {depth_per_pass}");
@@ -137,7 +150,7 @@ impl FabOperation {
             .map(|pass| (depth_per_pass * pass as f64).min(depth))
             .collect();
 
-        Self::Cut(FabContourData::new(polygons, depths, bit_radius, resolution))
+        Self::Cut(FabContourData { tabs, ..FabContourData::new(polygons, depths, bit_radius, resolution) })
     }
 
     pub fn drill(holes: Vec<Hole>, depth: f64) -> Self {
@@ -196,7 +209,7 @@ pub struct FabData {
 
 impl FabData {
     pub fn new(config: &MachineConfig, job: &JobKind, tool: &ToolConfig, primitives: SvgPrimitives) -> Result<Self> {
-        use crate::config::{JobKind::*, ToolShape};
+        use crate::config::{JobKind::*, TabsConfig, ToolShape};
 
         let is_drill = matches!(tool.shape, ToolShape::Drill { .. });
 
@@ -209,11 +222,20 @@ impl FabData {
                 let polygons = primitives.polygons(config.resolution);
                 FabOperation::isolate(polygons, depth, &offsets, deburr, config.resolution)
             },
-            Cut { depth, step } => {
+            Cut { depth, step, tabs } => {
                 ensure!(!is_drill, "Unsupported tool shape for cutting: {:?}", tool.shape);
 
+                let radius = tool.shape.radius(depth);
+                let tabs = match tabs {
+                    Some(TabsConfig { count, width, height }) => {
+                        ensure!(count > 0 && width > 0.0 && 0.0 < height && height < depth, "Tabs should be at least one, have a width, and be lower than the cut");
+                        Some(Tabs { count, length: width + 2.0 * radius, depth: depth - height })
+                    },
+                    None => None,
+                };
+
                 let polygons = primitives.outlines(config.resolution);
-                FabOperation::cut(polygons, depth, step, tool.shape.radius(depth), config.resolution)
+                FabOperation::cut(polygons, depth, step, radius, tabs, config.resolution)
             },
             Drill { depth, diameter_min, diameter_max } => {
                 ensure!(!matches!(tool.shape, ToolShape::V { .. }), "Unsupported tool shape for drilling: {:?}", tool.shape);
@@ -282,7 +304,7 @@ mod tests {
     use super::*;
 
     fn cut_depths(depth: f64, depth_per_pass: f64) -> Vec<f64> {
-        match FabOperation::cut(MultiPolygon::new(vec![]), depth, depth_per_pass, 0.5, 0.1) {
+        match FabOperation::cut(MultiPolygon::new(vec![]), depth, depth_per_pass, 0.5, None, 0.1) {
             FabOperation::Cut(data) => data.depths,
             _ => unreachable!(),
         }

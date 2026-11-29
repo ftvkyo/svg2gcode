@@ -29,7 +29,7 @@ copper-top flower-F_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: None,
   cut 162.238
   passes cw 7 ccw 7
   area cw 120.492 ccw 0.111
-edge flower-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4 }
+edge flower-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4, tabs: None }
   feed 200 rpm 8000
   rapid 56.177
   plunges 1

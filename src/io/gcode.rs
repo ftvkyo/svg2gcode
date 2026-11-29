@@ -1,6 +1,7 @@
-use geo::{Coord, LineString, Vector2DOps};
+use geo::{Coord, LineString, Vector2DOps, Winding};
+use log::warn;
 
-use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole, Speeds}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
+use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole, Speeds, Tabs}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
 fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) {
@@ -10,6 +11,51 @@ fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) 
         .min_by(|(_, _, a), (_, _, b)| (*a - now).magnitude_squared().total_cmp(&(*b - now).magnitude_squared()))
         .map(|(ci, vi, _)| (ci, vi))
         .unwrap();
+}
+
+
+/// `ring` split where tabs begin and end, starting at the end of the tab nearest to `now`.
+/// Each vertex comes with whether the edge to it crosses a tab.
+fn split_at_tabs(ring: &[Coord], tabs: &Tabs, now: Coord) -> Option<Vec<(Coord, bool)>> {
+    let lengths: Vec<_> = ring.windows(2).map(|w| (w[1] - w[0]).magnitude()).collect();
+    let total: f64 = lengths.iter().sum();
+
+    if tabs.length * tabs.count as f64 >= total {
+        warn!("Tabs do not fit on a contour {total:.3} long, leaving them out");
+        return None;
+    }
+
+    let spans: Vec<_> = (0..tabs.count)
+        .map(|i| (i as f64 + 0.5) * total / tabs.count as f64)
+        .map(|centre| (centre - tabs.length / 2.0, centre + tabs.length / 2.0))
+        .collect();
+    let in_tab = |s: f64| spans.iter().any(|&(a, b)| a < s && s < b);
+
+    let mut breaks: Vec<_> = spans.iter().flat_map(|&(a, b)| [a, b]).collect();
+    breaks.sort_by(f64::total_cmp);
+
+    // Positions along the ring of its vertices and of the tabs' ends
+    let mut points = vec![(ring[0], 0.0)];
+    let mut start = 0.0;
+    for (w, &length) in ring.windows(2).zip(&lengths) {
+        let end = start + length;
+        for &s in breaks.iter().filter(|&&s| start < s && s < end) {
+            points.push((w[0] + (w[1] - w[0]) * ((s - start) / length), s));
+        }
+        points.push((w[1], end));
+        start = end;
+    }
+
+    let tab_ends: Vec<_> = points.iter().enumerate()
+        .filter(|(_, (_, s))| spans.iter().any(|&(_, b)| (s - b).abs() < EPSILON))
+        .map(|(i, _)| i)
+        .collect();
+    let first = *tab_ends.iter().min_by(|&&a, &&b| (points[a].0 - now).magnitude_squared().total_cmp(&(points[b].0 - now).magnitude_squared()))?;
+
+    let edges: Vec<_> = points.windows(2).map(|w| (w[1].0, in_tab((w[0].1 + w[1].1) / 2.0))).collect();
+    let first_point = (points[first].0, false);
+
+    Some(std::iter::once(first_point).chain(edges[first..].iter().chain(&edges[..first]).copied()).collect())
 }
 
 
@@ -28,8 +74,14 @@ fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds:
             assert!(contour.is_closed());
 
             let len = contour.0.len();
-            let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).collect();
-            now = *ring[0];
+            let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).copied().collect();
+
+            // Outside contours run clockwise
+            let tabs = data.tabs.filter(|_| contour.is_cw());
+            let ring = tabs.and_then(|tabs| split_at_tabs(&ring, &tabs, now))
+                .unwrap_or_else(|| ring.iter().map(|&p| (p, false)).collect());
+
+            now = ring[0].0;
 
             gcode.rapid(now.x, now.y);
             gcode.engage();
@@ -37,7 +89,14 @@ fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds:
             for &depth in &data.depths {
                 gcode.move_z(-depth);
 
-                for p in &ring[1..] {
+                let tab_top = tabs.filter(|t| depth > t.depth + EPSILON).map(|t| -t.depth);
+                let mut lifted = false;
+
+                for &(p, in_tab) in &ring[1..] {
+                    if let Some(z) = tab_top && in_tab != lifted {
+                        gcode.move_z(if in_tab { z } else { -depth });
+                        lifted = in_tab;
+                    }
                     gcode.move_xy(p.x, p.y);
                 }
             }
@@ -173,7 +232,7 @@ mod tests {
     #[test]
     fn contour_passes() {
         let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
-        let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5, 0.75] };
+        let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5, 0.75], tabs: None };
         let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
 
         let count = |line| gcode.lines().filter(|&l| l == line).count();
@@ -186,7 +245,7 @@ mod tests {
     #[test]
     fn plunge_feed() {
         let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
-        let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5] };
+        let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5], tabs: None };
         let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
 
         let feeds: Vec<_> = gcode.lines().filter_map(|l| l.split_once(" F").map(|(_, f)| f)).collect();
@@ -194,10 +253,29 @@ mod tests {
     }
 
     #[test]
+    fn contour_tabs() {
+        // Clockwise, 40 long
+        let square = LineString::from(vec![(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0), (0.0, 0.0)]);
+        let tabs = Tabs { count: 2, length: 4.0, depth: 1.0 };
+        let data = FabContourData { contours: vec![square], depths: vec![0.5, 1.5], tabs: Some(tabs) };
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
+
+        let count = |line| gcode.lines().filter(|&l| l.starts_with(line)).count();
+        // Only the pass below the tabs' top climbs over both of them
+        assert_eq!(count("G1 Z-1.0000"), 2);
+        // Down once between the tabs, the contour ends on the second
+        assert_eq!(count("G1 Z-1.5000"), 2);
+
+        // Starting at the end of a tab
+        let rapid = gcode.lines().find(|l| l.starts_with("G0 X")).unwrap();
+        assert_eq!(rapid, "G0 X8.0000 Y0.0000");
+    }
+
+    #[test]
     fn contour_start() {
         let near = LineString::from(vec![(11.0, 11.0), (10.0, 11.0), (10.0, 10.0), (11.0, 10.0), (11.0, 11.0)]);
         let far = LineString::from(vec![(20.0, 20.0), (21.0, 20.0), (21.0, 21.0), (20.0, 21.0), (20.0, 20.0)]);
-        let data = FabContourData { contours: vec![far, near], depths: vec![0.25] };
+        let data = FabContourData { contours: vec![far, near], depths: vec![0.25], tabs: None };
         let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
 
         let rapid = gcode.lines().find(|l| l.starts_with("G0 X")).unwrap();

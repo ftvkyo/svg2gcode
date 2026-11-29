@@ -20,7 +20,7 @@ copper-top gingerbread-F_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: 
   cut 608.726
   passes cw 1 ccw 4
   area cw 6195.519 ccw 452.398
-edge gingerbread-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4 }
+edge gingerbread-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4, tabs: None }
   feed 200 rpm 8000
   rapid 234.055
   plunges 5

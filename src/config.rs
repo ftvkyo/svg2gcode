@@ -40,6 +40,16 @@ pub struct ToolConfig {
     pub rpm: f64,
 }
 
+#[derive(Debug, Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub struct TabsConfig {
+    /// Tabs on each outside contour, spread evenly along it.
+    pub count: usize,
+    /// Length of each tab along the contour.
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum JobKind {
@@ -57,6 +67,8 @@ pub enum JobKind {
         depth: f64,
         /// Depth per pass.
         step: f64,
+        /// Bridges left on the outside of the board, so it stays in the stock.
+        tabs: Option<TabsConfig>,
     },
     Drill {
         depth: f64,

@@ -20,6 +20,7 @@ struct GCodeSummary {
     rapid: f64,
     cut: f64,
     plunges: usize,
+    tabs: usize,
     depths: BTreeSet<String>,
     passes_cw: usize,
     passes_ccw: usize,
@@ -42,6 +43,7 @@ impl GCodeSummary {
         let mut now = Coord { x: 0.0, y: 0.0 };
         let mut z = f64::INFINITY;
         let mut pass: Vec<Coord> = vec![];
+        let mut pass_z = f64::INFINITY;
         let mut pass_moved = false;
 
         let end_pass = |summary: &mut Self, pass: &mut Vec<Coord>| {
@@ -69,6 +71,7 @@ impl GCodeSummary {
                 Some("G0") => {
                     if z <= 0.0 && next_z > 0.0 {
                         end_pass(&mut summary, &mut pass);
+                        pass_z = f64::INFINITY;
                         if !pass_moved {
                             summary.drills.insert(format!("{:.3} {:.3}", now.x, now.y));
                         }
@@ -84,10 +87,15 @@ impl GCodeSummary {
                             summary.plunges += 1;
                             pass_moved = false;
                         }
-                        end_pass(&mut summary, &mut pass);
-                        pass.push(next);
-                        if next_z < 0.0 {
-                            summary.depths.insert(format!("{:.3}", -next_z));
+                        if next_z < pass_z {
+                            end_pass(&mut summary, &mut pass);
+                            pass.push(next);
+                            pass_z = next_z;
+                            if next_z < 0.0 {
+                                summary.depths.insert(format!("{:.3}", -next_z));
+                            }
+                        } else if next_z > z {
+                            summary.tabs += 1;
                         }
                     } else if line.contains('X') {
                         summary.cut += (next - now).magnitude();
@@ -124,6 +132,9 @@ impl GCodeSummary {
         writeln!(out, "  feed {} rpm {}", join(&self.feeds), join(&self.rpms)).unwrap();
         writeln!(out, "  rapid {:.3}", self.rapid).unwrap();
         writeln!(out, "  plunges {}", self.plunges).unwrap();
+        if self.tabs > 0 {
+            writeln!(out, "  tabs {}", self.tabs).unwrap();
+        }
         writeln!(out, "  depths {}", if self.depths.is_empty() { "none".into() } else { join(&self.depths) }).unwrap();
         if self.passes_cw + self.passes_ccw > 0 {
             writeln!(out, "  cut {:.3}", self.cut).unwrap();
