@@ -1,8 +1,9 @@
 use std::{collections::{BTreeMap, BTreeSet}, fmt::Write, path::Path};
 
 use anyhow::Result;
+use geo::Coord;
 
-use crate::{config::{FabConfig, JobConfig, JobKind}, fab::hole_filter, io::svg_input::process_svg};
+use crate::{config::{FabConfig, JobConfig, JobKind}, fab::hole_filter, io::Input};
 
 
 fn kind_name(kind: &JobKind) -> &'static str {
@@ -27,7 +28,7 @@ fn file_name(path: &Path) -> String {
 }
 
 
-/// The jobs of `config`, and for every input that holes are made from, which job makes holes of which diameter.
+/// The jobs of `config`, and for every input that holes are made from, which job makes holes and slots of which diameter.
 pub fn check(config: &FabConfig) -> Result<String> {
     let mut out = String::new();
 
@@ -47,33 +48,45 @@ pub fn check(config: &FabConfig) -> Result<String> {
     let inputs: BTreeSet<_> = hole_jobs.iter().filter_map(|j| j.input.as_ref()).collect();
 
     for input in inputs {
-        let mut content = String::new();
-        let primitives = process_svg(svg::open(input, &mut content)?, config.machine.resolution)?;
+        let drills = Input::open(input, config.machine.resolution)?.drills();
 
-        let key = |v: f64| (v * 1e3).round() as i64;
+        let key = |c: Coord| ((c.x * 1e3).round() as i64, (c.y * 1e3).round() as i64);
 
-        // Centres of holes by their diameter in micrometres and the jobs that take them
-        let mut rows: BTreeMap<(i64, Vec<&str>), BTreeSet<(i64, i64)>> = BTreeMap::new();
-        for hole in primitives.holes() {
-            let jobs = hole_jobs.iter()
+        let jobs = |radius: f64| -> Vec<&str> {
+            hole_jobs.iter()
                 .filter(|j| j.input.as_ref() == Some(input))
-                .filter(|j| diameter_range(&j.kind).is_some_and(|(min, max)| hole_filter(&hole, min, max)))
+                .filter(|j| diameter_range(&j.kind).is_some_and(|(min, max)| hole_filter(radius, min, max)))
                 .map(|j| j.name.as_str())
-                .collect();
+                .collect()
+        };
 
-            rows.entry((key(hole.radius * 2.0), jobs)).or_default().insert((key(hole.center.x), key(hole.center.y)));
+        // Ends of holes, then of slots, by their diameter in micrometres and the jobs that take them
+        let mut rows: BTreeMap<(bool, i64, Vec<&str>), BTreeSet<_>> = BTreeMap::new();
+
+        let holes = drills.holes.iter().map(|h| (false, h.radius, h.center, h.center));
+        let slots = drills.slots.iter().map(|s| (true, s.radius, s.start, s.end));
+
+        for (slot, radius, start, end) in holes.chain(slots) {
+            rows.entry((slot, (radius * 2e3).round() as i64, jobs(radius))).or_default().insert((key(start), key(end)));
         }
 
         writeln!(out, "\nHoles in {}:", file_name(input))?;
 
-        for ((diameter, jobs), centres) in &rows {
+        let mut slots_listed = false;
+
+        for ((slot, diameter, jobs), ends) in &rows {
+            if *slot && !slots_listed {
+                writeln!(out, "\nSlots in {}:", file_name(input))?;
+                slots_listed = true;
+            }
+
             let made_by = match jobs.len() {
                 0 => "-- not made by any job".to_string(),
                 1 => jobs[0].to_string(),
                 _ => format!("{} -- made more than once", jobs.join(", ")),
             };
 
-            writeln!(out, "  {:.3} x {:<4} {made_by}", *diameter as f64 / 1e3, centres.len())?;
+            writeln!(out, "  {:.3} x {:<4} {made_by}", *diameter as f64 / 1e3, ends.len())?;
         }
     }
 

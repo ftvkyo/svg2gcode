@@ -2,7 +2,7 @@ use anyhow::{bail, ensure, Result};
 use geo::{algorithm::{buffer::{BufferStyle, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
 use log::debug;
 
-use crate::{config::{JobKind, MachineConfig, ToolConfig}, io::svg_input::SvgPrimitives, shape::EPSILON};
+use crate::{config::{JobKind, MachineConfig, ToolConfig}, io::Input, shape::EPSILON};
 
 #[derive(Debug)]
 pub struct Hole {
@@ -25,6 +25,15 @@ pub struct Slot {
     pub start: Coord,
     pub end: Coord,
     pub radius: f64,
+}
+
+impl Slot {
+    /// Centres of plunges from `start` to `end`, at most `spacing` apart.
+    pub fn plunges(&self, spacing: f64) -> impl Iterator<Item = Coord> {
+        let (start, end) = (self.start, self.end);
+        let steps = ((end - start).magnitude() / spacing - EPSILON).ceil().max(1.0) as usize;
+        (0..=steps).map(move |i| start + (end - start) * (i as f64 / steps as f64))
+    }
 }
 
 /// Bridges left standing on outside contours.
@@ -187,8 +196,8 @@ fn isolation_offsets(clearance: f64, radius: f64, width: Option<f64>) -> Result<
     Ok((1..=passes).map(|k| clearance + radius * k as f64).collect())
 }
 
-pub fn hole_filter(hole: &Hole, diameter_min: Option<f64>, diameter_max: Option<f64>) -> bool {
-    let diameter = hole.radius * 2.0;
+pub fn hole_filter(radius: f64, diameter_min: Option<f64>, diameter_max: Option<f64>) -> bool {
+    let diameter = radius * 2.0;
     diameter_min.is_none_or(|min| diameter >= min) && diameter_max.is_none_or(|max| diameter <= max)
 }
 
@@ -216,7 +225,7 @@ pub struct FabData {
 }
 
 impl FabData {
-    pub fn new(config: &MachineConfig, job: &JobKind, tool: &ToolConfig, primitives: SvgPrimitives) -> Result<Self> {
+    pub fn new(config: &MachineConfig, job: &JobKind, tool: &ToolConfig, input: Input) -> Result<Self> {
         use crate::config::{JobKind::*, TabsConfig, ToolShape};
 
         let is_drill = matches!(tool.shape, ToolShape::Drill { .. });
@@ -227,7 +236,7 @@ impl FabData {
 
                 let offsets = isolation_offsets(clearance, tool.shape.radius(depth), width)?;
 
-                let polygons = primitives.polygons(config.resolution);
+                let polygons = input.svg()?.polygons(config.resolution);
                 FabOperation::isolate(polygons, depth, &offsets, deburr, config.resolution)
             },
             Cut { depth, step, tabs } => {
@@ -242,16 +251,25 @@ impl FabData {
                     None => None,
                 };
 
-                let polygons = primitives.outlines(config.resolution);
+                let polygons = input.svg()?.outlines(config.resolution);
                 FabOperation::cut(polygons, depth, step, radius, tabs, config.resolution)
             },
             Drill { depth, diameter_min, diameter_max } => {
                 ensure!(!matches!(tool.shape, ToolShape::V { .. }), "Unsupported tool shape for drilling: {:?}", tool.shape);
                 let radius = tool.shape.radius(depth);
 
-                let holes = primitives.holes()
-                    .filter(|h| hole_filter(h, diameter_min, diameter_max))
-                    .map(|hole| Hole { radius, ..hole })
+                let drills = input.drills();
+
+                // A slot is a row of plunges half the tool's diameter apart, so a drill bit is only loaded axially
+                let plunges = drills.slots.iter()
+                    .filter(|s| hole_filter(s.radius, diameter_min, diameter_max))
+                    .flat_map(|s| s.plunges(radius));
+
+                let holes = drills.holes.into_iter()
+                    .filter(|h| hole_filter(h.radius, diameter_min, diameter_max))
+                    .map(|h| h.center)
+                    .chain(plunges)
+                    .map(|center| Hole::new(center, radius))
                     .collect();
 
                 FabOperation::drill(holes, depth)
@@ -261,8 +279,13 @@ impl FabData {
                 ensure!(matches!(tool.shape, ToolShape::Square { .. }), "Unsupported tool shape for boring: {:?}", tool.shape);
                 let bit_radius = tool.shape.radius(depth);
 
-                let holes: Vec<_> = primitives.holes()
-                    .filter(|h| hole_filter(h, diameter_min, diameter_max))
+                let drills = input.drills();
+
+                let slots = drills.slots.iter().filter(|s| hole_filter(s.radius, diameter_min, diameter_max)).count();
+                ensure!(slots == 0, "{slots} slots can not be bored, consider drilling them");
+
+                let holes: Vec<_> = drills.holes.into_iter()
+                    .filter(|h| hole_filter(h.radius, diameter_min, diameter_max))
                     .collect();
 
                 for hole in &holes {
@@ -323,6 +346,16 @@ mod tests {
         assert_eq!(cut_depths(1.0, 0.25), vec![0.25, 0.5, 0.75, 1.0]);
         assert_eq!(cut_depths(1.2, 0.25), vec![0.25, 0.5, 0.75, 1.0, 1.2]);
         assert_eq!(cut_depths(0.2, 0.25), vec![0.2]);
+    }
+
+    #[test]
+    fn slot_plunges() {
+        let slot = Slot { start: Coord { x: 0.0, y: 0.0 }, end: Coord { x: 1.0, y: 0.0 }, radius: 0.75 };
+        let xs = |spacing| slot.plunges(spacing).map(|c| c.x).collect::<Vec<_>>();
+
+        assert_eq!(xs(0.5), vec![0.0, 0.5, 1.0]);
+        assert_eq!(xs(0.4), vec![0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
+        assert_eq!(xs(2.0), vec![0.0, 1.0]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use geo::BoundingRect;
 
-use crate::{config::{FabConfig, JobConfig, JobKind, ToolShape}, fab::{FabData, FabOperation, Hole, Speeds}, frame::Frame, io::svg_input::process_svg};
+use crate::{config::{FabConfig, JobConfig, JobKind, ToolShape}, fab::{FabData, FabOperation, Hole, Speeds}, frame::Frame, io::{svg_input::process_svg, Input}};
 
 
 /// The frame of `config`'s board, if it has one.
@@ -38,9 +38,8 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Resul
     }
 
     let input = job.input.as_ref().context("the config ensures other jobs have an input")?;
-    let mut content = String::new();
-    let primitives = process_svg(svg::open(input, &mut content)?, config.machine.resolution)?;
-    let mut fd = FabData::new(&config.machine, &job.kind, tool, primitives)?;
+    let input = Input::open(input, config.machine.resolution)?;
+    let mut fd = FabData::new(&config.machine, &job.kind, tool, input)?;
 
     if let Some(frame) = frame {
         fd.transform(&frame.transform(job.side().context("the config ensures jobs have a side")?));

@@ -10,7 +10,7 @@ use anyhow::{ensure, Result};
 use geo::Coord;
 use svg::node::element;
 
-use crate::{config::{JobKind, MachineConfig, ToolConfig, ToolShape}, fab::FabData, io::{svg_input::process_svg, svg_output::make_svg}};
+use crate::{config::{JobKind, MachineConfig, ToolConfig, ToolShape}, fab::FabData, io::{svg_input::process_svg, svg_output::make_svg, Input}};
 
 pub const OUTDIR: &'_ str = "tmp/test-output/";
 
@@ -71,7 +71,7 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
         rpm: 0.0,
     };
 
-    let fd = FabData::new(&machine, &job, &tool, primitives)?;
+    let fd = FabData::new(&machine, &job, &tool, Input::Svg(primitives))?;
 
     let doc = make_svg(&vec![fd]);
     svg::save(output, &doc)?;
