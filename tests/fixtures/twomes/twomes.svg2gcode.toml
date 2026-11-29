@@ -45,10 +45,10 @@ kind = "isolate"
 depth = 0
 clearance = 0
 
-# Drill holes
+# Drill holes, vias included
 [[jobs]]
 name = "drill"
-input = "twomes-Holes.svg"
+input = "twomes.drl"
 tool = "d09"
 side = "bottom"
 kind = "drill"

@@ -226,6 +226,20 @@ fn check_board(board: &str) -> Result<()> {
     Ok(())
 }
 
+/// Every drill mark of `board`'s Holes SVG is a hole of the same diameter in its drill file, so both share one frame.
+fn check_drill_file(board: &str) -> Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(board);
+    let marks = Input::open(&dir.join(format!("{board}-Holes.svg")), 0.1)?.drills();
+    let drills = Input::open(&dir.join(format!("{board}.drl")), 0.1)?.drills();
+
+    for mark in &marks.holes {
+        let found = drills.holes.iter().any(|h| (h.center - mark.center).magnitude() < 1e-3 && (h.radius - mark.radius).abs() < 1e-3);
+        ensure!(found, "{board}.drl has no hole at {mark:?}");
+    }
+
+    Ok(())
+}
+
 
 #[test]
 fn cryptodancer() -> Result<()> {
@@ -247,6 +261,11 @@ fn cryptodancer_check() -> Result<()> {
 #[test]
 fn twomes() -> Result<()> {
     check_board("twomes")
+}
+
+#[test]
+fn twomes_drill_file() -> Result<()> {
+    check_drill_file("twomes")
 }
 
 #[test]
