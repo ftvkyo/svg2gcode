@@ -1,11 +1,11 @@
 use std::{collections::HashMap, iter::once};
 
 use anyhow::{bail, ensure, Context, Result};
-use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
+use geo::{Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
 use log::{error, warn};
 use svg::{node::element::{path, tag}, parser::Event, Parser};
 
-use crate::{fab::Hole, shape::{flatten_arc, flatten_cubic, flatten_quadratic, Circle, IntoPolygon, ThickLineString}};
+use crate::{fab::Hole, shape::{flatten_arc, flatten_cubic, flatten_quadratic, Circle, IntoPolygon, ThickLineString, EPSILON}};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Style {
@@ -223,6 +223,36 @@ impl SvgPrimitives {
         self.lines = new_lines;
     }
 
+    /// Lines of different widths still form an outline when they close a loop.
+    fn join_loops_across_widths(&mut self) {
+        let (mut lines, mut open): (Vec<_>, Vec<_>) = self.lines.drain(..).partition(|l| l.is_closed());
+
+        while let Some(first) = open.pop() {
+            let mut chain = first.clone();
+            let mut used = vec![];
+
+            while !chain.is_closed() {
+                let Some(i) = (0..open.len()).find(|i| !used.contains(i) && open[*i].touches(&chain)) else {
+                    break;
+                };
+                chain.join(open[i].clone());
+                used.push(i);
+            }
+
+            if chain.is_closed() && Polygon::new(chain.line().clone(), vec![]).unsigned_area() > EPSILON {
+                used.sort_unstable();
+                for i in used.into_iter().rev() {
+                    open.remove(i);
+                }
+                lines.push(chain);
+            } else {
+                lines.push(first);
+            }
+        }
+
+        self.lines = lines;
+    }
+
     pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, style: &Style, resolution: f64) -> Result<()> {
         let mut builder = PathBuilder::new();
         let mut cubic_control: Option<Coord> = None;
@@ -400,6 +430,7 @@ impl SvgPrimitives {
 
     pub fn polygons(mut self, resolution: f64) -> MultiPolygon {
         self.join_all_lines();
+        self.join_loops_across_widths();
 
         // Closed loops and unfilled shapes are outlines: one inside another is a cutout, as in Edge.Cuts
         let (loops, lines): (Vec<_>, Vec<_>) = self.lines.into_iter().partition(|l| l.is_closed());
@@ -493,8 +524,6 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
-
-    use geo::Area;
 
     use super::*;
 
@@ -590,6 +619,20 @@ mod tests {
         assert_eq!(polygons.0.len(), 1);
         assert_eq!(polygons.0[0].interiors().len(), 1);
         assert!((polygons.unsigned_area() - 91.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixed_width_outline() {
+        let text = r#"<svg><g style="stroke-width:0.1">
+            <path d="M0 0 L10 0"/><path d="M10 0 L10 10"/><path d="M10 10 L0 10"/>
+            <path style="stroke-width:0.15" d="M0 10 L0 0"/>
+            <path d="M20 0 L21 0"/><path style="stroke-width:0.15" d="M21 0 L20 0"/>
+            </g></svg>"#;
+        let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
+
+        // The square closes, the two strokes on top of each other stay strokes
+        assert_eq!(polygons.0.len(), 3);
+        assert!((polygons.0[2].unsigned_area() - 100.0).abs() < 1e-6, "Got {polygons:?}");
     }
 
     #[test]

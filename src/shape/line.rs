@@ -22,6 +22,10 @@ impl ThickLineString {
         }
     }
 
+    pub fn line(&self) -> &LineString {
+        &self.inner
+    }
+
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()
     }
@@ -39,12 +43,12 @@ impl ThickLineString {
     }
 
     pub fn can_join(&self, other: &Self) -> bool {
+        (self.thickness - other.thickness).abs() < EPSILON && self.touches(other)
+    }
+
+    pub fn touches(&self, other: &Self) -> bool {
         let a = self;
         let b = other;
-
-        if (a.thickness - b.thickness).abs() > EPSILON {
-            return false;
-        }
 
         let a1 = *a.inner.0.first().unwrap();
         let a2 = *a.inner.0.last().unwrap();
