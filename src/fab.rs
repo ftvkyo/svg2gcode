@@ -1,5 +1,3 @@
-use std::iter::once;
-
 use anyhow::{bail, ensure, Result};
 use geo::{BooleanOps, Coord, Intersects, LineString, MultiPolygon, Polygon, Simplify, Vector2DOps};
 use geo_offset::Offset;
@@ -117,13 +115,12 @@ impl FabOperation {
     }
 
     pub fn cut(polygons: MultiPolygon, depth: f64, depth_per_pass: f64, bit_radius: f64, resolution: f64) -> Self {
-        let passes = (depth / depth_per_pass).floor() as usize;
+        let passes = (depth / depth_per_pass - EPSILON).ceil().max(1.0) as usize;
 
         debug!("Cutting in {passes} passes: depth {depth}, depth_per_pass: {depth_per_pass}");
 
         let depths: Vec<_> = (1..=passes)
-            .map(|pass| depth_per_pass * pass as f64)
-            .chain(once(depth))
+            .map(|pass| (depth_per_pass * pass as f64).min(depth))
             .collect();
 
         Self::Cut(FabContourData::new(polygons, depths, bit_radius, resolution))
@@ -248,5 +245,25 @@ impl FabData {
                 });
             },
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut_depths(depth: f64, depth_per_pass: f64) -> Vec<f64> {
+        match FabOperation::cut(MultiPolygon::new(vec![]), depth, depth_per_pass, 0.5, 0.1) {
+            FabOperation::Cut(data) => data.depths,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn cut_passes() {
+        assert_eq!(cut_depths(1.0, 0.25), vec![0.25, 0.5, 0.75, 1.0]);
+        assert_eq!(cut_depths(1.2, 0.25), vec![0.25, 0.5, 0.75, 1.0, 1.2]);
+        assert_eq!(cut_depths(0.2, 0.25), vec![0.2]);
     }
 }
