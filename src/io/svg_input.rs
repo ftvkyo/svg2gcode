@@ -126,6 +126,15 @@ impl PathBuilder {
         Ok(Polygon::new(self.inner, vec![]))
     }
 
+    /// Round caps draw a stroke that never moves as a dot.
+    pub fn dot(&self) -> Option<Coord> {
+        let first = *self.inner.0.first()?;
+        if self.inner.0.len() < 2 || self.inner.0.iter().any(|p| *p != first) {
+            return None;
+        }
+        Some(first)
+    }
+
     pub fn enthicken(mut self, thickness: f64) -> Result<ThickLineString> {
         self.inner.remove_repeated_points_mut();
         ensure!(self.inner.0.len() >= 2, "Can only enthicken a path with at least 2 points");
@@ -321,8 +330,14 @@ impl SvgPrimitives {
         }
 
         // TODO: handle stroke width set on the elements themselves
+        let width = ctx.get_stroke_width()?;
 
-        let line = builder.enthicken(ctx.get_stroke_width()?)?;
+        if let Some(center) = builder.dot() {
+            self.polygons.push(Circle::new(center, width / 2.0).into_polygon(resolution));
+            return Ok(());
+        }
+
+        let line = builder.enthicken(width)?;
         self.add_line(line);
 
         Ok(())
@@ -425,6 +440,10 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::PI;
+
+    use geo::Area;
+
     use super::*;
 
     #[test]
@@ -477,6 +496,17 @@ mod tests {
         for (a, b) in pairs {
             assert_eq!(line(a), line(b), "{a} vs {b}");
         }
+    }
+
+    #[test]
+    fn zero_length_stroke() {
+        let text = r#"<svg><g style="stroke-width:0.5"><path d="M139.192 91.186 L139.192 91.186"/></g></svg>"#;
+        let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
+
+        assert!(shapes.lines.is_empty());
+        assert!(shapes.circles.is_empty());
+        assert_eq!(shapes.polygons.len(), 1);
+        assert!((shapes.polygons[0].unsigned_area() - PI * 0.25 * 0.25).abs() < 0.01);
     }
 
     #[test]
