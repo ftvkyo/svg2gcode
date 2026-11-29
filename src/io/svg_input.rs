@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, iter::once};
 
 use anyhow::{bail, ensure, Context, Result};
 use geo::{Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
@@ -96,8 +96,9 @@ impl PathBuilder {
         Ok(self)
     }
 
-    pub fn moveby(self, ps: impl Iterator<Item = Coord>) -> Result<Self> {
-        self.moveto(ps)
+    pub fn moveby(self, mut ps: impl Iterator<Item = Coord>) -> Result<Self> {
+        let first = ps.next().context("Move By needs at least one point")?;
+        self.moveto(once(first))?.lineby(ps)
     }
 
     pub fn lineby(mut self, ps: impl Iterator<Item = Coord>) -> Result<Self> {
@@ -356,5 +357,13 @@ mod tests {
 
         assert!(shapes.add_from_path(&SvgContext::new(), data, 0.1).is_err());
         assert!(shapes.polygons.is_empty());
+    }
+
+    #[test]
+    fn relative_move_extra_pairs() {
+        let pts = [Coord { x: 1.0, y: 1.0 }, Coord { x: 2.0, y: 0.0 }];
+        let builder = PathBuilder::new().moveby(pts.into_iter()).unwrap();
+
+        assert_eq!(builder.inner.0, vec![Coord { x: 1.0, y: 1.0 }, Coord { x: 3.0, y: 1.0 }]);
     }
 }
