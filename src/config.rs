@@ -81,6 +81,15 @@ pub struct JobConfig {
 pub struct MachineConfig {
     pub resolution: f64,
     pub safe_height: f64,
+    /// Seconds to wait after starting the spindle.
+    #[serde(default = "MachineConfig::default_spinup")]
+    pub spinup: f64,
+}
+
+impl MachineConfig {
+    fn default_spinup() -> f64 {
+        2.0
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -59,9 +59,12 @@ impl GCodeGenerator {
         }
     }
 
-    pub fn spindle_start_cwise(&mut self) {
+    pub fn spindle_start_cwise(&mut self, spinup: f64) {
         always_assert_eq!(self.state, Stopped);
         self.actions.push(format!("M3"));
+        if spinup > 0.0 {
+            self.actions.push(format!("G4 P{}", Num(spinup)));
+        }
         self.state = SpinningDisengaged;
     }
 

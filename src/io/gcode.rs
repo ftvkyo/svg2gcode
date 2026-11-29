@@ -18,7 +18,7 @@ fn make_gcode_contours(config: &MachineConfig, data: &FabContourData, feed: f64,
 
     let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
 
-    gcode.spindle_start_cwise();
+    gcode.spindle_start_cwise(config.spinup);
 
     let mut now = Coord { x: 0.0, y: 0.0 };
     while !contours.is_empty() {
@@ -65,7 +65,7 @@ fn make_gcode_drilling(config: &MachineConfig, data: &FabHoleData, feed: f64, rp
 
     let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
 
-    gcode.spindle_start_cwise();
+    gcode.spindle_start_cwise(config.spinup);
 
     let mut now = Coord { x: 0.0, y: 0.0 };
     while !holes.is_empty() {
@@ -89,7 +89,7 @@ fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, depth_per_turn:
 
     let mut gcode = GCodeGenerator::new(feed, rpm, config.safe_height);
 
-    gcode.spindle_start_cwise();
+    gcode.spindle_start_cwise(config.spinup);
 
     let mut now = Coord { x: 0.0, y: 0.0 };
     while !holes.is_empty() {
@@ -140,7 +140,7 @@ pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
 mod tests {
     use super::*;
 
-    const CONFIG: MachineConfig = MachineConfig { resolution: 0.1, safe_height: 2.0 };
+    const CONFIG: MachineConfig = MachineConfig { resolution: 0.1, safe_height: 2.0, spinup: 2.0 };
 
     fn bore(depth: f64) -> String {
         let data = FabHoleData::new(vec![Hole::new(Coord { x: 0.0, y: 0.0 }, 1.5)], depth);
@@ -159,6 +159,14 @@ mod tests {
         let gcode = bore(1.2);
         assert!(gcode.lines().any(|l| l == "M3"));
         assert!(gcode.lines().any(|l| l.starts_with("G3 ")));
+    }
+
+    #[test]
+    fn spinup() {
+        let gcode = bore(1.2);
+        let lines: Vec<_> = gcode.lines().collect();
+        let start = lines.iter().position(|&l| l == "M3").unwrap();
+        assert_eq!(lines[start + 1], "G4 P2.0000");
     }
 
     #[test]
