@@ -555,6 +555,54 @@ impl SvgPrimitives {
 }
 
 
+fn number(attrs: &Attributes, key: &str) -> Result<Option<f64>> {
+    attrs.get(key).map(|v| v.parse::<f64>().with_context(|| format!("{key}={v:?} is not a number"))).transpose()
+}
+
+/// Path data that draws a basic shape element.
+fn shape_path(name: &str, attrs: &Attributes) -> Result<String> {
+    let get = |key| -> Result<f64> { number(attrs, key)?.with_context(|| format!("No '{key}' on {name}")) };
+    let or_zero = |key| -> Result<f64> { Ok(number(attrs, key)?.unwrap_or(0.0)) };
+
+    Ok(match name {
+        "rect" => {
+            let (x, y, w, h) = (or_zero("x")?, or_zero("y")?, get("width")?, get("height")?);
+            ensure!(w > 0.0 && h > 0.0, "A rect should have a width and a height");
+
+            // A missing corner radius takes the other one
+            let (rx, ry) = match (number(attrs, "rx")?, number(attrs, "ry")?) {
+                (Some(rx), Some(ry)) => (rx, ry),
+                (Some(r), None) | (None, Some(r)) => (r, r),
+                (None, None) => (0.0, 0.0),
+            };
+            let (rx, ry) = (rx.min(w / 2.0), ry.min(h / 2.0));
+
+            if rx <= 0.0 || ry <= 0.0 {
+                format!("M{x} {y} H{} V{} H{x} Z", x + w, y + h)
+            } else {
+                let arc = |ex: f64, ey: f64| format!("A{rx} {ry} 0 0 1 {ex} {ey}");
+                format!("M{} {y} H{} {} V{} {} H{} {} V{} {} Z",
+                    x + rx, x + w - rx, arc(x + w, y + ry), y + h - ry, arc(x + w - rx, y + h),
+                    x + rx, arc(x, y + h - ry), y + ry, arc(x + rx, y))
+            }
+        },
+        "ellipse" => {
+            let (cx, cy, rx, ry) = (or_zero("cx")?, or_zero("cy")?, get("rx")?, get("ry")?);
+            ensure!(rx > 0.0 && ry > 0.0, "An ellipse should have both radii");
+            format!("M{} {cy} A{rx} {ry} 0 1 1 {} {cy} A{rx} {ry} 0 1 1 {} {cy} Z", cx + rx, cx - rx, cx + rx)
+        },
+        "line" => format!("M{} {} L{} {}", or_zero("x1")?, or_zero("y1")?, or_zero("x2")?, or_zero("y2")?),
+        "polyline" | "polygon" => {
+            let points = attrs.get("points").with_context(|| format!("No 'points' on {name}"))?;
+            let numbers: Vec<&str> = points.split(|c: char| c == ',' || c.is_whitespace()).filter(|n| !n.is_empty()).collect();
+            ensure!(numbers.len() >= 4 && numbers.len() % 2 == 0, "{name} needs pairs of coordinates, got {points:?}");
+            let close = if name == "polygon" { " Z" } else { "" };
+            format!("M{}{close}", numbers.join(" "))
+        },
+        _ => bail!("{name} is not a basic shape"),
+    })
+}
+
 /// From an element's coordinates to the document's.
 fn element_transform(ctx: &SvgContext, attrs: &Attributes) -> Result<AffineTransform> {
     Ok(match attrs.get("transform") {
@@ -592,9 +640,12 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
 
             /* Handle paths */
 
-            Event::Tag(tag::Path, tag::Type::Empty, ref attrs) => {
-                let data = attrs.get("d").context("No 'd' on a path")?;
-                let data = path::Data::parse(data)?;
+            Event::Tag(name @ (tag::Path | tag::Rectangle | tag::Ellipse | tag::Line | tag::Polyline | tag::Polygon), tag::Type::Empty, ref attrs) => {
+                let data = match name {
+                    tag::Path => attrs.get("d").context("No 'd' on a path")?.to_string(),
+                    name => shape_path(name, attrs)?,
+                };
+                let data = path::Data::parse(&data)?;
                 let style = Style::from_attrs(attrs)?;
                 let transform = element_transform(&ctx, attrs)?;
 
@@ -703,6 +754,24 @@ mod tests {
         let text = r#"<svg><g stroke-width="0.5"><path fill="none" d="M0 0 L10 0 L10 10 Z"/></g></svg>"#;
         let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
         assert_eq!(shapes.loops[0].1, Some(0.5));
+    }
+
+    #[test]
+    fn basic_shapes() {
+        let area = |element: &str| {
+            let text = format!(r#"<svg><g style="stroke-width:0.1">{element}</g></svg>"#);
+            process_svg(svg::read(&text).unwrap(), 0.01).unwrap().polygons(0.01).unsigned_area()
+        };
+
+        assert!((area(r#"<rect x="1" y="1" width="4" height="2"/>"#) - 8.0).abs() < 1e-3);
+        assert!((area(r#"<rect width="4" height="2" rx="1"/>"#) - (8.0 - 4.0 + PI)).abs() < 1e-2);
+        assert!((area(r#"<ellipse cx="5" cy="5" rx="2" ry="1"/>"#) - 2.0 * PI).abs() < 1e-2);
+        assert!((area(r#"<polygon points="0,0 4,0 4,3"/>"#) - 6.0).abs() < 1e-3);
+
+        // Open shapes are strokes
+        let line = 10.0 * 0.1 + PI * 0.05 * 0.05;
+        assert!((area(r#"<line x1="0" y1="0" x2="10" y2="0"/>"#) - line).abs() < 1e-3);
+        assert!((area(r#"<polyline points="0 0 5 0 10 0"/>"#) - line).abs() < 1e-3);
     }
 
     #[test]
