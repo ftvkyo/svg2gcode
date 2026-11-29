@@ -172,21 +172,36 @@ impl Comparison {
         (area(&self.lost), area(&self.extra))
     }
 
+    /// A 2-bit palette PNG, which writes far faster than RGBA in debug builds.
     fn save(&self, reference: &[bool], ours: &[bool], frame: &Frame, path: impl AsRef<Path>) -> Result<()> {
-        let mut pixmap = frame.pixmap();
-        for (i, px) in pixmap.data_mut().chunks_exact_mut(4).enumerate() {
-            let rgb = if self.lost[i] {
-                [220, 0, 0]
+        let (w, h) = (frame.w as usize, frame.h as usize);
+        let index = |i: usize| -> u8 {
+            if self.lost[i] {
+                2
             } else if self.extra[i] {
-                [0, 0, 230]
+                3
             } else if reference[i] && ours[i] {
-                [170, 170, 170]
+                1
             } else {
-                continue;
-            };
-            px[..3].copy_from_slice(&rgb);
+                0
+            }
+        };
+
+        // Four pixels to a byte, rows padded to whole bytes
+        let stride = w.div_ceil(4);
+        let mut data = vec![0u8; stride * h];
+        for y in 0..h {
+            for x in 0..w {
+                data[y * stride + x / 4] |= index(y * w + x) << (6 - 2 * (x % 4));
+            }
         }
-        pixmap.save_png(path)?;
+
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), frame.w, frame.h);
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_depth(png::BitDepth::Two);
+        encoder.set_palette(vec![255, 255, 255, 170, 170, 170, 220, 0, 0, 0, 0, 230]);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.write_header()?.write_image_data(&data)?;
         Ok(())
     }
 }

@@ -867,6 +867,7 @@ dependencies = [
  "env_logger",
  "geo",
  "log",
+ "png",
  "resvg",
  "serde",
  "svg",
