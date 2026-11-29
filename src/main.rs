@@ -51,7 +51,7 @@ fn run(args: Args) -> Result<()> {
     for (i, job) in config.jobs.into_iter().enumerate() {
         let mut content = String::new();
         let parser = svg::open(&job.input, &mut content)?;
-        let primitives = process_svg(parser)?;
+        let primitives = process_svg(parser, config.shared.resolution)?;
 
         info!("Job {i:02} - processed the SVG");
 

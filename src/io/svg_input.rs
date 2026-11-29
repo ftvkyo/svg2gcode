@@ -5,7 +5,7 @@ use geo::{Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
 use log::{error, warn};
 use svg::{node::element::{path, tag}, parser::Event, Parser};
 
-use crate::{fab::Hole, shape::{Circle, IntoPolygon, ThickLineString}};
+use crate::{fab::Hole, shape::{flatten_arc, Circle, IntoPolygon, ThickLineString}};
 
 pub struct SvgContext {
     stroke_width: Vec<Option<f64>>,
@@ -170,7 +170,7 @@ impl SvgPrimitives {
         self.lines = new_lines;
     }
 
-    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data) -> Result<()> {
+    pub fn add_from_path(&mut self, ctx: &SvgContext, path_data: path::Data, resolution: f64) -> Result<()> {
         let mut builder = PathBuilder::new();
 
         for command in path_data.iter() {
@@ -212,19 +212,19 @@ impl SvgPrimitives {
                 },
                 &EllipticalArc(_, ref params) => {
                     ensure!(params.len() % 7 == 0);
-                    warn!("Elliptical arc replaced with a straight line!");
-                    let pts = params.chunks(7).filter_map(|p| {
-                        if let [_, _, _, _, _, x, y] = p {
-                            Some(Coord { x: *x as f64, y: *y as f64 })
-                        } else {
-                            None
-                        }
-                    });
+                    for p in params.chunks(7) {
+                        let &[rx, ry, phi, fa, fs, x, y] = p else { unreachable!() };
 
-                    match command {
-                        EllipticalArc(Absolute, ..) => builder = builder.lineto(pts)?,
-                        EllipticalArc(Relative, ..) => builder = builder.lineby(pts)?,
-                        _ => unreachable!(),
+                        let from = builder.get_position()?;
+                        let to = Coord { x: x as f64, y: y as f64 };
+                        let to = match command {
+                            EllipticalArc(Absolute, ..) => to,
+                            EllipticalArc(Relative, ..) => from + to,
+                            _ => unreachable!(),
+                        };
+
+                        let pts = flatten_arc(from, to, rx as f64, ry as f64, phi as f64, fa != 0.0, fs != 0.0, resolution);
+                        builder = builder.lineto(pts.into_iter())?;
                     }
                 },
                 &Close => {
@@ -271,7 +271,7 @@ impl SvgPrimitives {
 }
 
 
-pub fn process_svg(parser: Parser) -> Result<SvgPrimitives> {
+pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
     let mut ctx = SvgContext::new();
     let mut shapes = SvgPrimitives::new();
 
@@ -304,7 +304,7 @@ pub fn process_svg(parser: Parser) -> Result<SvgPrimitives> {
                 let data = attrs.get("d").context("No 'd' on a path")?;
                 let data = path::Data::parse(data)?;
 
-                if let Err(err) = shapes.add_from_path(&ctx, data) {
+                if let Err(err) = shapes.add_from_path(&ctx, data, resolution) {
                     error!("Error processing {event:?}, skipping it:\n{err}");
                 }
             },

@@ -1,3 +1,4 @@
+mod arc;
 mod circle;
 mod line;
 
@@ -6,6 +7,7 @@ use std::f64::consts::PI;
 use geo::{Coord, Line, Polygon, Vector2DOps};
 use log::debug;
 
+pub use arc::*;
 pub use circle::*;
 pub use line::*;
 

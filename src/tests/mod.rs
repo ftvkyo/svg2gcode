@@ -46,7 +46,7 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
 
     let resolution = 0.1;
 
-    let primitives = process_svg(parser)?;
+    let primitives = process_svg(parser, resolution)?;
 
     let fab_config = SharedFabConfig {
         resolution,
