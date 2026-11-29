@@ -1,9 +1,9 @@
-use std::{collections::HashMap, iter::once};
+use std::iter::once;
 
 use anyhow::{bail, ensure, Context, Result};
 use geo::{AffineOps, AffineTransform, Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints};
 use log::{error, warn};
-use svg::{node::element::{path, tag}, parser::Event, Parser};
+use svg::{node::{element::{path, tag}, Attributes}, parser::Event, Parser};
 
 use crate::{fab::Hole, shape::{flatten_arc, flatten_cubic, flatten_quadratic, Circle, IntoPolygon, ThickLineString, EPSILON}};
 
@@ -18,23 +18,42 @@ impl Style {
         let mut parsed = Self::default();
 
         for prop in style.split(";") {
-            if let Some((prop_key, prop_val)) = prop.split_once(":") {
-                let prop_key = prop_key.trim();
-                let prop_val = prop_val.trim();
-
-                match prop_key {
-                    "stroke-width" => {
-                        parsed.stroke_width = Some(prop_val.parse()?);
-                    },
-                    "fill" => {
-                        parsed.filled = Some(prop_val != "none");
-                    },
-                    _ => {}
-                }
+            if let Some((key, val)) = prop.split_once(":") {
+                parsed.set(key.trim(), val.trim())?;
             }
         }
 
         Ok(parsed)
+    }
+
+    /// The style of an element or group: its presentation attributes, overridden by its `style`.
+    pub fn from_attrs(attrs: &Attributes) -> Result<Self> {
+        let mut style = Self::default();
+        for (key, val) in attrs {
+            style.set(key, val)?;
+        }
+
+        Ok(match attrs.get("style") {
+            Some(val) => style.overridden_by(Self::parse(val)?),
+            None => style,
+        })
+    }
+
+    /// Whether `key` is a property this understands.
+    fn set(&mut self, key: &str, val: &str) -> Result<bool> {
+        match key {
+            "stroke-width" => self.stroke_width = Some(val.parse()?),
+            "fill" => self.filled = Some(val != "none"),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn overridden_by(self, other: Self) -> Self {
+        Self {
+            stroke_width: other.stroke_width.or(self.stroke_width),
+            filled: other.filled.or(self.filled),
+        }
     }
 }
 
@@ -99,19 +118,17 @@ impl SvgContext {
         self.transforms.last().copied().unwrap_or_else(AffineTransform::identity)
     }
 
-    pub fn group_push(&mut self, attrs: &HashMap<String, svg::node::Value>) -> Result<()> {
-        let mut style = Style::default();
+    pub fn group_push(&mut self, attrs: &Attributes) -> Result<()> {
+        let style = Style::from_attrs(attrs)?;
         let mut transform = self.transform();
 
         for (attr, val) in attrs {
             match attr.as_str() {
-                "style" => {
-                    style = Style::parse(val)?;
-                },
                 "transform" => {
                     transform = parse_transform(val)?.compose(&self.transform());
                 },
-                "class" => {},
+                "style" | "class" | "id" => {},
+                attr if Style::default().set(attr, val)? => {},
                 attr => {
                     bail!("Attribute {attr} (value {val}) is not supported");
                 },
@@ -539,7 +556,7 @@ impl SvgPrimitives {
 
 
 /// From an element's coordinates to the document's.
-fn element_transform(ctx: &SvgContext, attrs: &HashMap<String, svg::node::Value>) -> Result<AffineTransform> {
+fn element_transform(ctx: &SvgContext, attrs: &Attributes) -> Result<AffineTransform> {
     Ok(match attrs.get("transform") {
         Some(val) => parse_transform(val)?.compose(&ctx.transform()),
         None => ctx.transform(),
@@ -578,7 +595,7 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
             Event::Tag(tag::Path, tag::Type::Empty, ref attrs) => {
                 let data = attrs.get("d").context("No 'd' on a path")?;
                 let data = path::Data::parse(data)?;
-                let style = attrs.get("style").map(|s| Style::parse(s)).transpose()?.unwrap_or_default();
+                let style = Style::from_attrs(attrs)?;
                 let transform = element_transform(&ctx, attrs)?;
 
                 if let Err(err) = shapes.add_from_path(&ctx, data, &style, &transform, resolution) {
@@ -593,7 +610,7 @@ pub fn process_svg(parser: Parser, resolution: f64) -> Result<SvgPrimitives> {
                 let cx: f64 = attrs.get("cx").context("No 'cx' on circle")?.parse()?;
                 let cy: f64 = attrs.get("cy").context("No 'cy' on circle")?.parse()?;
                 let r: f64 = attrs.get("r").context("No 'r' on circle")?.parse()?;
-                let style = attrs.get("style").map(|s| Style::parse(s)).transpose()?.unwrap_or_default();
+                let style = Style::from_attrs(&attrs)?;
 
                 shapes.add_circle(Coord { x: cx, y: cy }, r, ctx.is_filled(&style), ctx.get_stroke_width(&style).ok(), &transform, resolution)?;
             },
@@ -678,6 +695,17 @@ mod tests {
     }
 
     #[test]
+    fn presentation_attributes() {
+        let text = r#"<svg><g stroke-width="0.5" fill="none"><path style="stroke-width:1" stroke-width="2" d="M0 0 L10 0 L10 10 Z"/></g></svg>"#;
+        let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
+        assert_eq!(shapes.loops[0].1, Some(1.0));
+
+        let text = r#"<svg><g stroke-width="0.5"><path fill="none" d="M0 0 L10 0 L10 10 Z"/></g></svg>"#;
+        let shapes = process_svg(svg::read(text).unwrap(), 0.1).unwrap();
+        assert_eq!(shapes.loops[0].1, Some(0.5));
+    }
+
+    #[test]
     fn element_stroke_width() {
         let text = r#"<svg><g style="stroke-width:0.1"><path style="stroke-width:1" d="M0 0 L10 0"/></g></svg>"#;
         let polygons = process_svg(svg::read(text).unwrap(), 0.1).unwrap().polygons(0.1);
@@ -695,7 +723,7 @@ mod tests {
     #[test]
     fn smooth_curves() {
         let mut ctx = SvgContext::new();
-        ctx.group_push(&HashMap::from([("style".into(), "stroke-width:0.1".into())])).unwrap();
+        ctx.group_push(&Attributes::from([("style".into(), "stroke-width:0.1".into())])).unwrap();
 
         // Each pair describes the same curve
         let pairs = [
