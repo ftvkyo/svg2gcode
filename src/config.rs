@@ -104,7 +104,7 @@ pub struct JobConfig {
     pub input: Option<PathBuf>,
     /// Key into `tools`.
     pub tool: String,
-    /// Needs `board`, and is taken from a `B_Cu` or `F_Cu` input name by default.
+    /// Needs `board`, and is taken from a `B_Cu`, `F_Cu`, `B_SilkS` or `F_SilkS` input name by default.
     pub side: Option<Side>,
     #[serde(flatten)]
     pub kind: JobKind,
@@ -113,10 +113,11 @@ pub struct JobConfig {
 impl JobConfig {
     pub fn side(&self) -> Option<Side> {
         let input = self.input.as_ref()?.file_name()?.to_string_lossy();
+        let names = |side: char| ["Cu", "SilkS"].iter().any(|layer| input.contains(&format!("{side}_{layer}")) || input.contains(&format!("{side}.{layer}")));
         self.side.or_else(|| {
-            if input.contains("B_Cu") || input.contains("B.Cu") {
+            if names('B') {
                 Some(Side::Bottom)
-            } else if input.contains("F_Cu") || input.contains("F.Cu") {
+            } else if names('F') {
                 Some(Side::Top)
             } else {
                 None
@@ -294,6 +295,7 @@ mod tests {
         assert!(config(&format!("{board}\n{job}")).is_err());
         assert!(config(&format!("{board}\n{job}\nside = \"top\"")).is_ok());
         assert_eq!(config(&format!("{board}\n{}", job.replace("test.svg", "test-B_Cu.svg")))?.jobs[0].side(), Some(Side::Bottom));
+        assert_eq!(config(&format!("{board}\n{}", job.replace("test.svg", "test-F.SilkS.svg")))?.jobs[0].side(), Some(Side::Top));
         assert!(config(&format!("{board}\n{pins}")).is_ok());
         assert!(config(pins).is_err());
         Ok(())
