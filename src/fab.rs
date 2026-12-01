@@ -183,6 +183,13 @@ impl FabOperation {
         Self::Engrave(rings)
     }
 
+    /// Along `lines`, and around the outline of `filled`, all in one go so the tool takes the nearest next.
+    pub fn engrave(lines: Vec<LineString>, filled: MultiPolygon, depth: f64, resolution: f64) -> Self {
+        let mut data = FabContourData::new(filled, vec![depth], 0.0, resolution);
+        data.contours.extend(lines);
+        Self::Engrave(vec![data])
+    }
+
     pub fn cut(polygons: MultiPolygon, depth: f64, depth_per_pass: f64, bit_radius: f64, tabs: Option<Tabs>, resolution: f64) -> Self {
         let depths = steps(depth, depth_per_pass);
 
@@ -289,6 +296,12 @@ impl FabData {
 
                 let polygons = input.svg()?.polygons(config.resolution);
                 FabOperation::isolate(polygons, depth, &offsets, deburr, config.resolution)
+            },
+            Engrave { depth } => {
+                ensure!(!is_drill, "Unsupported tool shape for engraving: {:?}", tool.shape);
+
+                let (lines, filled) = input.svg()?.centrelines(config.resolution);
+                FabOperation::engrave(lines, filled, depth, config.resolution)
             },
             Cut { depth, step, tabs } => {
                 ensure!(!is_drill, "Unsupported tool shape for cutting: {:?}", tool.shape);
@@ -498,6 +511,27 @@ mod tests {
         assert!(rings[0].contours[0].is_cw());
         assert!(rings[2].contours[0].is_ccw());
         assert_eq!(rings[0].contours[0].0.len(), rings[2].contours[0].0.len());
+    }
+
+    #[test]
+    fn engraving_paths() {
+        let lines = vec![LineString::from(vec![(0.0, 0.0), (0.0, 2.0), (1.0, 2.0)])];
+        let filled = MultiPolygon::new(vec![
+            polygon![(x: 5.0, y: 0.0), (x: 6.0, y: 0.0), (x: 6.0, y: 1.0), (x: 5.0, y: 1.0)],
+            polygon![(x: 5.5, y: 0.5), (x: 6.5, y: 0.5), (x: 6.5, y: 1.5), (x: 5.5, y: 1.5)],
+        ]);
+
+        let FabOperation::Engrave(rings) = FabOperation::engrave(lines.clone(), filled, 0.1, 0.1) else {
+            unreachable!();
+        };
+
+        // Overlapping fills share one outline, the line stays open
+        let [data] = rings.as_slice() else {
+            panic!("Got {rings:?}");
+        };
+        assert_eq!(data.contours.len(), 2);
+        assert!(data.contours[0].is_cw());
+        assert_eq!(data.contours[1], lines[0]);
     }
 
     #[test]

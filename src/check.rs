@@ -9,6 +9,7 @@ use crate::{config::{FabConfig, JobConfig, JobKind}, fab::hole_filter, io::Input
 fn kind_name(kind: &JobKind) -> &'static str {
     match kind {
         JobKind::Isolate { .. } => "isolate",
+        JobKind::Engrave { .. } => "engrave",
         JobKind::Cut { .. } => "cut",
         JobKind::Drill { .. } => "drill",
         JobKind::Bore { .. } => "bore",

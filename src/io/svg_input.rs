@@ -658,6 +658,21 @@ impl SvgPrimitives {
             .collect()
     }
 
+    /// The centrelines of the strokes, and the filled shapes.
+    pub fn centrelines(mut self, resolution: f64) -> (Vec<LineString>, MultiPolygon) {
+        self.join_all_lines();
+
+        let lines = self.lines.into_iter().map(|l| l.line().clone())
+            .chain(self.loops.into_iter().map(|(l, _)| l))
+            .collect();
+
+        let filled = self.circles.into_iter().map(|c| c.into_polygon(resolution))
+            .chain(self.polygons)
+            .collect();
+
+        (lines, filled)
+    }
+
     /// The area the shapes outline: strokes are centrelines, as on Edge.Cuts.
     /// Closed loops and unfilled shapes nest, so one inside another is a cutout.
     pub fn outlines(mut self, resolution: f64) -> MultiPolygon {
@@ -1190,6 +1205,22 @@ mod tests {
         let polygons = shapes.outlines(0.1);
         assert_eq!(polygons.0.len(), 1);
         assert_eq!(polygons.0[0].interiors().len(), 2);
+    }
+
+    #[test]
+    fn silkscreen_centrelines() {
+        // An L of separate segments, as KiCad draws text, a circle, and a filled polarity mark
+        let text = r#"<svg><g style="fill:none; stroke-width:0.15">
+            <path d="M0 0 L0 2"/><path d="M0 2 L1 2"/><circle cx="5" cy="5" r="1"/></g>
+            <path style="fill:#000000; stroke:none" d="M10 0 L11 1 L10 2 Z"/></svg>"#;
+        let (lines, filled) = process_svg(svg::read(text).unwrap(), 0.1).unwrap().centrelines(0.1);
+
+        let [l, circle] = lines.as_slice() else {
+            panic!("Got {lines:?}");
+        };
+        assert!(!l.is_closed() && l.0.len() == 3);
+        assert!(circle.is_closed());
+        assert_eq!(filled.0.len(), 1);
     }
 
     #[test]

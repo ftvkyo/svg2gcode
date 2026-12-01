@@ -63,6 +63,10 @@ pub enum JobKind {
         #[serde(default)]
         deburr: bool,
     },
+    /// Single lines: strokes along their centreline, whatever their width, and filled shapes around their outline.
+    Engrave {
+        depth: f64,
+    },
     Cut {
         depth: f64,
         /// Depth per pass.
@@ -256,6 +260,8 @@ mod tests {
         assert!(config(&format!("{JOB}clearance = 0.1")).is_ok());
         assert!(config(&format!("{JOB}clearanse = 0.1")).is_err());
         assert!(config(&format!("{JOB}clearance = 0.1\nfeed = 1")).is_err());
+        assert!(config(&JOB.replace("isolate", "engrave")).is_ok());
+        assert!(config(&format!("{}clearance = 0.1", JOB.replace("isolate", "engrave"))).is_err());
         assert!(toml::from_str::<ToolConfig>("shape = \"square\"\ndiameter = 3\nfeed = 1\nrpm = 1").is_ok());
         assert!(toml::from_str::<ToolConfig>("shape = \"square\"\nradius = 1.5\nfeed = 1\nrpm = 1").is_err());
         assert!(toml::from_str::<ToolConfig>("shape = \"v\"\nangle = 30\nfeed = 1\nrpm = 1").is_err());
