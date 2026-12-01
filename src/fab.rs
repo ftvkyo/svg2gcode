@@ -162,6 +162,8 @@ impl FabHoleData {
 pub enum FabOperation {
     /// Rings milled one after another.
     Engrave(Vec<FabContourData>),
+    /// Regions cleared one after another, each one ring after another.
+    Clear(Vec<Vec<FabContourData>>),
     Cut(FabContourData),
     Drilling(FabHoleData),
     Boring {
@@ -198,27 +200,34 @@ impl FabOperation {
         Self::Cut(FabContourData { tabs, ..FabContourData::new(polygons, depths, bit_radius, resolution) })
     }
 
-    /// Rings from the edge of `region`, where the tool's centre may go, inwards 0.4 tool diameters apart.
+    /// For each part of `region`, where the tool's centre may go, rings from its edge inwards 0.4 tool diameters apart.
     /// The material kept is outside them, so they run the other way round than contours around copper to climb.
     pub fn clear(region: MultiPolygon, depth: f64, radius: f64, resolution: f64) -> Self {
         let step = 0.8 * radius;
         let style = BufferStyle::new(-step).line_join(LineJoin::Round(resolution / step));
 
-        let mut rings = vec![];
-        let mut area = region;
+        let mut regions = vec![];
 
-        while !area.0.is_empty() {
-            rings.push(FabContourData {
-                contours: rings_of(area.clone(), Direction::Default, resolution),
-                depths: vec![depth],
-                tabs: None,
-            });
+        for polygon in region {
+            let mut rings = vec![];
+            let mut area = MultiPolygon::new(vec![polygon]);
 
-            area = area.buffer_with_style(style.clone());
-            area.0.retain(|p| p.unsigned_area() > EPSILON);
+            while !area.0.is_empty() {
+                let contours = rings_of(area.clone(), Direction::Default, resolution);
+                if !contours.is_empty() {
+                    rings.push(FabContourData { contours, depths: vec![depth], tabs: None });
+                }
+
+                area = area.buffer_with_style(style.clone());
+                area.0.retain(|p| p.unsigned_area() > EPSILON);
+            }
+
+            if !rings.is_empty() {
+                regions.push(rings);
+            }
         }
 
-        Self::Engrave(rings)
+        Self::Clear(regions)
     }
 
     pub fn drill(holes: Vec<Hole>, depth: f64) -> Self {
@@ -414,6 +423,7 @@ impl FabData {
 
         match &mut self.operation {
             FabOperation::Engrave(rings) => rings.iter_mut().for_each(contours),
+            FabOperation::Clear(regions) => regions.iter_mut().flatten().for_each(contours),
             FabOperation::Cut(data) => contours(data),
             FabOperation::Drilling(data) => holes(data),
             FabOperation::Boring { data, slots, .. } => {
@@ -553,8 +563,11 @@ mod tests {
             interiors: [[(x: 4.0, y: 4.0), (x: 6.0, y: 4.0), (x: 6.0, y: 6.0), (x: 4.0, y: 6.0)]],
         )]);
 
-        let FabOperation::Engrave(rings) = FabOperation::clear(region, 0.1, 0.5, 0.1) else {
+        let FabOperation::Clear(regions) = FabOperation::clear(region, 0.1, 0.5, 0.1) else {
             unreachable!();
+        };
+        let [rings] = regions.as_slice() else {
+            panic!("Got {regions:?}");
         };
 
         // From the edge inwards 0.4 mm apart: five across the 4 mm band, one more in its corners
@@ -566,6 +579,20 @@ mod tests {
         };
         assert!(edge.is_ccw());
         assert!(hole.is_cw());
+    }
+
+    #[test]
+    fn clearing_regions() {
+        let square = |x: f64| polygon![(x: x, y: 0.0), (x: x + 2.0, y: 0.0), (x: x + 2.0, y: 2.0), (x: x, y: 2.0)];
+        let region = MultiPolygon::new(vec![square(0.0), square(5.0)]);
+
+        let FabOperation::Clear(regions) = FabOperation::clear(region, 0.1, 0.5, 0.1) else {
+            unreachable!();
+        };
+
+        // Each square on its own, every ring of it one contour
+        assert_eq!(regions.len(), 2);
+        assert!(regions.iter().flatten().all(|r| r.contours.len() == 1));
     }
 
     #[test]

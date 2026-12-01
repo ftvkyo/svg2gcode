@@ -46,8 +46,8 @@ fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, cle
     let region = board_area.difference(&copper.buffer_with_style(round(radius + clearance)));
     let operation = FabOperation::clear(region, depth, radius, resolution);
 
-    if let FabOperation::Engrave(rings) = &operation {
-        let paths = MultiLineString::new(rings.iter().flat_map(|r| r.contours.iter().cloned()).collect());
+    if let FabOperation::Clear(regions) = &operation {
+        let paths = MultiLineString::new(regions.iter().flatten().flat_map(|r| r.contours.iter().cloned()).collect());
         let swept = paths.buffer_with_style(round(radius).line_cap(LineCap::Round(resolution / radius)));
         let left = board_area.difference(&kept).difference(&swept).unsigned_area();
         if left > 0.01 {
@@ -120,7 +120,7 @@ pub fn overviews(config: &FabConfig, frame: Option<&Frame>, fds: &[FabData]) -> 
         let turn_over = frame.transform(other).inverse().context("a frame's transforms are invertible")?.compose(&frame.transform(side));
 
         let behind: Vec<_> = fds.iter()
-            .filter(|fd| fd.side == Some(other) && !matches!(fd.operation, FabOperation::Engrave(_)))
+            .filter(|fd| fd.side == Some(other) && !matches!(fd.operation, FabOperation::Engrave(_) | FabOperation::Clear(_)))
             .map(|fd| {
                 let mut fd = FabData { copper: MultiPolygon::new(vec![]), ..fd.clone() };
                 fd.transform(&turn_over);
@@ -170,13 +170,13 @@ mod tests {
         ").parse::<FabConfig>()?.relative_to(&dir);
 
         let frame = frame(&config)?;
-        let FabOperation::Engrave(rings) = make(&config, frame.as_ref(), &config.jobs[0])?.operation else {
+        let FabOperation::Clear(regions) = make(&config, frame.as_ref(), &config.jobs[0])?.operation else {
             unreachable!();
         };
 
         // Turning the board over about x at its middle keeps the pad where it is
         let distance = |p: &Coord| ((2.0 - p.x).max(p.x - 4.0).max(0.0)).hypot((2.0 - p.y).max(p.y - 4.0).max(0.0));
-        Ok(rings.iter().flat_map(|r| &r.contours).flat_map(|c| &c.0).map(distance).fold(f64::INFINITY, f64::min))
+        Ok(regions.iter().flatten().flat_map(|r| &r.contours).flat_map(|c| &c.0).map(distance).fold(f64::INFINITY, f64::min))
     }
 
     #[test]

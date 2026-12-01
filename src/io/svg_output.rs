@@ -150,6 +150,7 @@ pub fn make_svg<'a>(fds: impl IntoIterator<Item = &'a FabData>, outline: Option<
 
         match &data.operation {
             FabOperation::Engrave(rings) => paths = paths.add(make_svg_paths(rings.iter().flat_map(|r| &r.contours), colour, &mut view_box)),
+            FabOperation::Clear(regions) => paths = paths.add(make_svg_paths(regions.iter().flatten().flat_map(|r| &r.contours), colour, &mut view_box)),
             FabOperation::Cut(FabContourData { contours, .. }) => paths = paths.add(make_svg_paths(contours, colour, &mut view_box)),
             FabOperation::Drilling(FabHoleData { holes: drilled, .. }) => holes = holes.add(make_svg_holes(drilled, colour, &mut view_box)),
             FabOperation::Boring { data: FabHoleData { holes: bored, .. }, slots, .. } => holes = holes

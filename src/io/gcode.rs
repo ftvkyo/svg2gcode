@@ -135,6 +135,39 @@ fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds:
 }
 
 
+/// How far the nearest start of `data`'s contours is from `now`.
+fn distance_to(data: &FabContourData, now: Coord) -> f64 {
+    let contours: Vec<_> = data.contours.iter().collect();
+    let (ci, vi) = find_next_contour(&contours, now);
+    (contours[ci].0[vi] - now).magnitude()
+}
+
+
+/// Clears every region, nearest first from where the tool is, all of its rings before the next.
+fn make_gcode_regions(config: &MachineConfig, regions: &[Vec<FabContourData>], speeds: Speeds) -> String {
+    let mut regions: Vec<_> = regions.iter().collect();
+
+    let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
+
+    gcode.spindle_start_cwise(config.spinup);
+
+    let mut now = Coord { x: 0.0, y: 0.0 };
+    while !regions.is_empty() {
+        let next = (0..regions.len())
+            .min_by(|&a, &b| distance_to(&regions[a][0], now).total_cmp(&distance_to(&regions[b][0], now)))
+            .unwrap();
+
+        for data in regions.remove(next) {
+            mill_contours(&mut gcode, data, &mut now);
+        }
+    }
+
+    gcode.spindle_stop();
+
+    gcode.into_string()
+}
+
+
 fn find_next_hole(holes: &Vec<&Hole>, now: Coord) -> usize {
     return holes.iter()
         .enumerate()
@@ -208,6 +241,7 @@ pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
     let speeds = fd.speeds;
     match &fd.operation {
         FabOperation::Engrave(rings) => make_gcode_contours(config, rings, speeds),
+        FabOperation::Clear(regions) => make_gcode_regions(config, regions, speeds),
         FabOperation::Cut(data) => make_gcode_contours(config, std::slice::from_ref(data), speeds),
 
         FabOperation::Drilling(data) => make_gcode_drilling(config, data, speeds),
