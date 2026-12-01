@@ -50,7 +50,7 @@ pub struct TabsConfig {
     pub height: f64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum JobKind {
     Isolate {

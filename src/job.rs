@@ -1,8 +1,9 @@
 use anyhow::{ensure, Context, Result};
-use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, Area, BooleanOps, BoundingRect, Buffer, MultiLineString, MultiPolygon, Orient};
+use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, AffineOps, Area, BooleanOps, BoundingRect, Buffer, MultiLineString, MultiPolygon, Orient};
 use log::warn;
+use svg::Document;
 
-use crate::{config::{BoardConfig, FabConfig, JobConfig, JobKind, ToolConfig, ToolShape}, fab::{FabData, FabOperation, Hole, Speeds}, frame::Frame, io::{svg_input::process_svg, Input}};
+use crate::{config::{BoardConfig, FabConfig, JobConfig, JobKind, Side, ToolConfig, ToolShape}, fab::{FabData, FabOperation, Hole, Speeds}, frame::Frame, io::{svg_input::process_svg, svg_output::make_svg, Input}};
 
 
 /// The area inside the board's outline, in SVG coordinates.
@@ -53,6 +54,9 @@ fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64) -> 
     Ok(FabData {
         speeds: Speeds::of(tool),
         operation,
+        kind: job.kind.clone(),
+        side: None,
+        copper,
     })
 }
 
@@ -72,6 +76,9 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Resul
         return Ok(FabData {
             speeds: Speeds::of(tool),
             operation: FabOperation::drill(holes, depth),
+            kind: job.kind.clone(),
+            side: None,
+            copper: MultiPolygon::new(vec![]),
         });
     }
 
@@ -84,8 +91,43 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Resul
     };
 
     if let Some(frame) = frame {
-        fd.transform(&frame.transform(job.side().context("the config ensures jobs have a side")?));
+        let side = job.side().context("the config ensures jobs have a side")?;
+        fd.transform(&frame.transform(side));
+        fd.side = Some(side);
     }
 
     Ok(fd)
+}
+
+/// Overviews of `fds`, made from `config`'s jobs, by file name.
+/// With a board, one of each side as the machine sees it when milling that side, which is facing it.
+/// Jobs milled from the other side only show what goes through the board: holes and cuts.
+pub fn overviews(config: &FabConfig, frame: Option<&Frame>, fds: &[FabData]) -> Result<Vec<(String, Document)>> {
+    let name = &config.name;
+
+    let (Some(frame), Some(board)) = (frame, &config.board) else {
+        return Ok(vec![(format!("{name}.svg"), make_svg(fds, None))]);
+    };
+
+    let outline = outline(config, board)?;
+    let mut overviews = vec![];
+
+    for (side, other) in [(Side::Top, Side::Bottom), (Side::Bottom, Side::Top)] {
+        let turn_over = frame.transform(other).inverse().context("a frame's transforms are invertible")?.compose(&frame.transform(side));
+
+        let behind: Vec<_> = fds.iter()
+            .filter(|fd| fd.side == Some(other) && !matches!(fd.operation, FabOperation::Engrave(_)))
+            .map(|fd| {
+                let mut fd = FabData { copper: MultiPolygon::new(vec![]), ..fd.clone() };
+                fd.transform(&turn_over);
+                fd
+            })
+            .collect();
+        let facing = fds.iter().filter(|fd| fd.side != Some(other));
+
+        let side_name = format!("{side:?}").to_lowercase();
+        overviews.push((format!("{name}-{side_name}.svg"), make_svg(facing.chain(&behind), Some(&outline.affine_transform(&frame.transform(side))))));
+    }
+
+    Ok(overviews)
 }

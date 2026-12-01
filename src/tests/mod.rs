@@ -73,7 +73,7 @@ pub fn run(name: &str, doc: &svg::Document, offset: Option<f64>) -> Result<()> {
 
     let fd = FabData::new(&machine, &job, &tool, Input::Svg(primitives))?;
 
-    let doc = make_svg(&vec![fd]);
+    let doc = make_svg(&vec![fd], None);
     svg::save(output, &doc)?;
 
     Ok(())

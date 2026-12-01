@@ -2,9 +2,9 @@ use anyhow::{bail, ensure, Result};
 use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
 use log::{debug, warn};
 
-use crate::{config::{JobKind, MachineConfig, ToolConfig}, io::Input, shape::EPSILON};
+use crate::{config::{JobKind, MachineConfig, Side, ToolConfig}, io::Input, shape::EPSILON};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Hole {
     pub center: Coord,
     pub radius: f64,
@@ -64,7 +64,7 @@ pub struct Tabs {
     pub depth: f64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FabContourData {
     pub contours: Vec<LineString>,
     pub depths: Vec<f64>,
@@ -131,7 +131,7 @@ fn rings_of(polygons: MultiPolygon, direction: Direction, resolution: f64) -> Ve
     rings
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FabHoleData {
     pub holes: Vec<Hole>,
     pub depth: f64,
@@ -158,7 +158,7 @@ impl FabHoleData {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum FabOperation {
     /// Rings milled one after another.
     Engrave(Vec<FabContourData>),
@@ -276,10 +276,15 @@ impl Speeds {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FabData {
     pub speeds: Speeds,
     pub operation: FabOperation,
+    pub kind: JobKind,
+    /// The side milled, if the job has a board.
+    pub side: Option<Side>,
+    /// The copper the job mills around, for the overview.
+    pub copper: MultiPolygon,
 }
 
 impl FabData {
@@ -287,6 +292,7 @@ impl FabData {
         use crate::config::{JobKind::*, TabsConfig, ToolShape};
 
         let is_drill = matches!(tool.shape, ToolShape::Drill { .. });
+        let mut copper = MultiPolygon::new(vec![]);
 
         let operation = match *job {
             Isolate { depth, clearance, width, deburr } => {
@@ -295,6 +301,7 @@ impl FabData {
                 let offsets = isolation_offsets(clearance, tool.shape.radius(depth), width)?;
 
                 let polygons = input.svg()?.polygons(config.resolution);
+                copper = polygons.clone();
                 FabOperation::isolate(polygons, depth, &offsets, deburr, config.resolution)
             },
             Engrave { depth } => {
@@ -382,6 +389,9 @@ impl FabData {
         Ok(FabData {
             speeds: Speeds::of(tool),
             operation,
+            kind: job.clone(),
+            side: None,
+            copper,
         })
     }
 
@@ -399,6 +409,8 @@ impl FabData {
         let holes = |data: &mut FabHoleData| for hole in &mut data.holes {
             hole.center = transform.apply(hole.center);
         };
+
+        self.copper.affine_transform_mut(transform);
 
         match &mut self.operation {
             FabOperation::Engrave(rings) => rings.iter_mut().for_each(contours),

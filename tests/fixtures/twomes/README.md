@@ -27,4 +27,4 @@ The SVGs and the drill file are exported from the upstream board file without ch
 ## Summary
 
 `summary.txt` is what `cargo test` expects each job's G-code to do, see `../cryptodancer/README.md`.
-The G-code and the overview SVG of the last run are in `tmp/test-output/fixture-twomes/`.
+The G-code and the overview SVGs of both sides from the last run are in `tmp/test-output/fixture-twomes/`.

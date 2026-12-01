@@ -1,7 +1,16 @@
-use geo::LineString;
+use std::iter::once;
+
+use geo::{LineString, MultiPolygon};
 use svg::{node::element, Document};
 
-use crate::fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole};
+use crate::{config::JobKind, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole}};
+
+const FR4: &str = "#C8BE82";
+const COPPER: &str = "#C27A3A";
+const HOLE: &str = "#2B2B2B";
+
+/// Width of the drawn tool paths in mm, thin enough to tell passes 0.1 mm apart.
+const PATH_WIDTH: f64 = 0.04;
 
 pub struct ViewBox {
     pub min_x: f64,
@@ -39,14 +48,26 @@ impl ViewBox {
     }
 }
 
-fn make_svg_path(contour: &LineString, view_box: &mut ViewBox) -> element::Path {
+/// The colour of the paths and holes of a job of `kind`.
+fn colour(kind: &JobKind) -> &'static str {
+    match kind {
+        JobKind::Isolate { .. } => "#2F5FA0",
+        JobKind::Clear { .. } => "#1F8A8A",
+        JobKind::Engrave { .. } => "#7B3FA8",
+        JobKind::Cut { .. } => "#D02020",
+        JobKind::Drill { .. } | JobKind::Bore { .. } => HOLE,
+        JobKind::Pins { .. } => "#329544",
+    }
+}
+
+/// `data` drawing on along `contour`.
+fn add_contour(mut data: element::path::Data, contour: &LineString, view_box: &mut ViewBox) -> element::path::Data {
     let closed = contour.is_closed();
 
     // A ring closes onto its first point instead of repeating it
     let mut points = contour.points().skip(closed as usize);
     let p0 = points.next().unwrap();
 
-    let mut data = element::path::Data::new();
     data = data.move_to(p0.x_y());
     view_box.include(p0.x_y());
 
@@ -59,22 +80,35 @@ fn make_svg_path(contour: &LineString, view_box: &mut ViewBox) -> element::Path 
         data = data.close();
     }
 
-    element::Path::new()
-        .set("d", data)
-        .set("vector-effect", "non-scaling-stroke")
+    data
 }
 
-fn make_svg_paths<'a>(contours: impl IntoIterator<Item = &'a LineString>, fill: &str, stroke: &str, view_box: &mut ViewBox) -> element::Group {
+fn make_svg_paths<'a>(contours: impl IntoIterator<Item = &'a LineString>, stroke: &str, view_box: &mut ViewBox) -> element::Group {
     let mut g_contours = element::Group::new()
-        .set("fill", fill)
+        .set("fill", "none")
         .set("stroke", stroke)
-        .set("stroke-width", 1);
+        .set("stroke-width", PATH_WIDTH);
 
     for contour in contours {
-        g_contours = g_contours.add(make_svg_path(contour, view_box));
+        g_contours = g_contours.add(element::Path::new().set("d", add_contour(element::path::Data::new(), contour, view_box)));
     }
 
     g_contours
+}
+
+fn make_svg_polygons(polygons: &MultiPolygon, fill: &str, view_box: &mut ViewBox) -> element::Group {
+    let mut g_polygons = element::Group::new()
+        .set("fill", fill)
+        .set("fill-rule", "evenodd")
+        .set("stroke", "none");
+
+    for polygon in polygons {
+        let data = once(polygon.exterior()).chain(polygon.interiors())
+            .fold(element::path::Data::new(), |data, ring| add_contour(data, ring, view_box));
+        g_polygons = g_polygons.add(element::Path::new().set("d", data));
+    }
+
+    g_polygons
 }
 
 fn make_svg_holes(holes: &Vec<Hole>, fill: &str, view_box: &mut ViewBox) -> element::Group {
@@ -94,24 +128,42 @@ fn make_svg_holes(holes: &Vec<Hole>, fill: &str, view_box: &mut ViewBox) -> elem
     g_holes
 }
 
-/// The jobs as the machine sees them from above, with y up.
-pub fn make_svg(fds: &Vec<FabData>) -> Document {
+/// The jobs as seen from above, with y up: the board's `outline` if there is one, the copper, then the paths and the holes.
+pub fn make_svg<'a>(fds: impl IntoIterator<Item = &'a FabData>, outline: Option<&MultiPolygon>) -> Document {
     let mut view_box = ViewBox::new();
 
-    let mut machine = element::Group::new()
-        .set("transform", "scale(1 -1)");
+    let mut board = element::Group::new();
+    if let Some(outline) = outline {
+        board = board.add(make_svg_polygons(outline, FR4, &mut view_box));
+    }
+
+    let mut copper = element::Group::new();
+    let mut paths = element::Group::new();
+    let mut holes = element::Group::new();
 
     for data in fds {
-        let g = match &data.operation {
-            FabOperation::Engrave(rings) => make_svg_paths(rings.iter().flat_map(|r| &r.contours), "none", "#4774AA", &mut view_box),
-            FabOperation::Cut(FabContourData { contours, .. }) => make_svg_paths(contours, "#4774AA", "red", &mut view_box).set("fill-opacity", 0.13),
-            FabOperation::Drilling(FabHoleData { holes, .. }) => make_svg_holes(holes, "#329544", &mut view_box),
-            FabOperation::Boring { data: FabHoleData { holes, .. }, slots, .. } => make_svg_holes(holes, "#893566", &mut view_box)
-                .add(make_svg_paths(&slots.contours, "none", "#893566", &mut view_box)),
-        };
+        let colour = colour(&data.kind);
 
-        machine = machine.add(g);
+        if !data.copper.0.is_empty() {
+            copper = copper.add(make_svg_polygons(&data.copper, COPPER, &mut view_box));
+        }
+
+        match &data.operation {
+            FabOperation::Engrave(rings) => paths = paths.add(make_svg_paths(rings.iter().flat_map(|r| &r.contours), colour, &mut view_box)),
+            FabOperation::Cut(FabContourData { contours, .. }) => paths = paths.add(make_svg_paths(contours, colour, &mut view_box)),
+            FabOperation::Drilling(FabHoleData { holes: drilled, .. }) => holes = holes.add(make_svg_holes(drilled, colour, &mut view_box)),
+            FabOperation::Boring { data: FabHoleData { holes: bored, .. }, slots, .. } => holes = holes
+                .add(make_svg_holes(bored, colour, &mut view_box))
+                .add(make_svg_paths(&slots.contours, colour, &mut view_box)),
+        }
     }
+
+    let machine = element::Group::new()
+        .set("transform", "scale(1 -1)")
+        .add(board)
+        .add(copper)
+        .add(paths)
+        .add(holes);
 
     view_box.add_margin(5.0);
     let (x, y, w, h) = view_box.get();

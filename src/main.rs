@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 use clap::{Parser, Subcommand};
 use log::{error, info};
 
-use svg2gcode::{check::check, config::FabConfig, fab::FabData, io::{gcode::make_gcode, svg_output::make_svg}, job};
+use svg2gcode::{check::check, config::FabConfig, fab::FabData, io::gcode::make_gcode, job};
 
 
 #[derive(Parser)]
@@ -20,7 +20,7 @@ pub struct Args {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Write the G-code and the overview SVG (the default).
+    /// Write the G-code and the overview SVG, one per side of a board (the default).
     Generate {
         /// Path to the fabrication config.
         config: PathBuf,
@@ -89,11 +89,10 @@ fn generate(path: &Path) -> Result<()> {
         fds.push(fd);
     }
 
-    let document = make_svg(&fds);
-    let output_path = config.outdir.join(format!("{name}.svg"));
-    svg::save(output_path, &document)?;
-
-    info!("Produced the overview SVG");
+    for (file_name, document) in job::overviews(&config, frame.as_ref(), &fds)? {
+        svg::save(config.outdir.join(&file_name), &document)?;
+        info!("Produced the overview {file_name}");
+    }
 
     Ok(())
 }

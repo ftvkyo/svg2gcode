@@ -1,7 +1,7 @@
 //! Whole boards from `tests/fixtures/`, run job by job.
 //! Each job's G-code is summarised and compared against the board's `summary.txt`.
 //! `BLESS=1 cargo test` rewrites the summaries instead.
-//! The G-code and the overview SVG land in `tmp/test-output/fixture-<board>/`.
+//! The G-code and the overview SVGs land in `tmp/test-output/fixture-<board>/`.
 
 use std::{collections::BTreeSet, fmt::Write, path::Path};
 
@@ -213,7 +213,9 @@ fn check_board(board: &str) -> Result<()> {
         fds.push(fd);
     }
 
-    svg::save(outdir.join(format!("{board}.svg")), &make_svg(&fds))?;
+    for (file_name, document) in job::overviews(&config, frame.as_ref(), &fds)? {
+        svg::save(outdir.join(file_name), &document)?;
+    }
     std::fs::write(outdir.join("summary.txt"), &summary)?;
 
     let expected_path = dir.join("summary.txt");
