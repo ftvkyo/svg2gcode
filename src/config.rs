@@ -217,6 +217,12 @@ impl FabConfig {
         std::fs::read_to_string(path)?.parse()
     }
 
+    /// The G-code file of the job at `index`, numbered from 1 and padded so the files sort in job order.
+    pub fn program_name(&self, index: usize) -> String {
+        let width = self.jobs.len().to_string().len();
+        format!("{}-{:0width$}-{}.ngc", self.name, index + 1, self.jobs[index].name)
+    }
+
     pub fn relative_to(mut self, path: &std::path::Path) -> Self {
         self.outdir = path.join(&self.outdir);
 
@@ -275,6 +281,19 @@ mod tests {
         assert!((v.radius(0.0) - 0.05).abs() < 1e-9);
         assert!((v.radius(0.1) - 0.15).abs() < 1e-9);
         assert_eq!(ToolShape::Square { diameter: 3.0 }.radius(1.0), 1.5);
+    }
+
+    #[test]
+    fn program_names() -> Result<()> {
+        let job = |n: usize| JOB.replace("copper", &format!("job{n}")) + "clearance = 0.1";
+
+        let few = config(&(1..=9).map(job).collect::<String>())?;
+        assert_eq!(few.program_name(8), "test-9-job9.ngc");
+
+        let many = config(&(1..=10).map(job).collect::<String>())?;
+        assert_eq!(many.program_name(0), "test-01-job1.ngc");
+        assert_eq!(many.program_name(9), "test-10-job10.ngc");
+        Ok(())
     }
 
     #[test]

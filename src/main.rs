@@ -20,7 +20,7 @@ pub struct Args {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Write the G-code and the overview SVG, one per side of a board (the default).
+    /// Write the G-code, `<name>-<n>-<job>.ngc` numbered in job order, and the overview SVG, one per side of a board (the default).
     Generate {
         /// Path to the fabrication config.
         config: PathBuf,
@@ -67,20 +67,18 @@ fn generate(path: &Path) -> Result<()> {
     }
     ensure!(config.outdir.is_dir(), "{:?} should be a directory", config.outdir);
 
-    let name = &config.name;
-
     let mut fds: Vec<FabData> = Vec::with_capacity(config.jobs.len());
 
     let frame = job::frame(&config)?;
 
-    for job in &config.jobs {
+    for (index, job) in config.jobs.iter().enumerate() {
         let job_name = &job.name;
 
         let fd = job::make(&config, frame.as_ref(), job)?;
 
         info!("Job {job_name} - generated the fabdata");
 
-        let output_path = config.outdir.join(format!("{name}-{job_name}.ngc"));
+        let output_path = config.outdir.join(config.program_name(index));
         let ngc = make_gcode(&config.machine, &fd);
         std::fs::write(output_path, ngc)?;
 
