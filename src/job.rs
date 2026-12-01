@@ -24,14 +24,15 @@ pub fn frame(config: &FabConfig) -> Result<Option<Frame>> {
     Ok(Some(Frame::new(bounds, board.flip)))
 }
 
-/// Rings that clear the board away from the copper in `job`'s input, in SVG coordinates.
-fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64) -> Result<FabData> {
+/// Rings that clear the board `clearance` away from the copper in `job`'s input, in SVG coordinates.
+fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, clearance: f64) -> Result<FabData> {
     let board = config.board.as_ref().context("the config ensures clearing has a board")?;
     let input = job.input.as_ref().context("the config ensures clearing has an input")?;
     let resolution = config.machine.resolution;
 
     let radius = tool.shape.radius(depth);
     ensure!(radius > 0.0 && !matches!(tool.shape, ToolShape::Drill { .. }), "Unsupported tool for clearing: {:?}", tool.shape);
+    ensure!(clearance >= 0.0, "Clearance {clearance} should not be negative");
 
     let round = |distance: f64| BufferStyle::new(distance).line_join(LineJoin::Round(resolution / distance));
 
@@ -39,13 +40,16 @@ fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64) -> 
     let copper = unary_union(&copper.orient(Direction::Default));
     let board_area = outline(config, board)?;
 
-    let region = board_area.difference(&copper.buffer_with_style(round(radius)));
+    // What the job leaves alone: the copper and the gap around it
+    let kept = if clearance > 0.0 { copper.buffer_with_style(round(clearance)) } else { copper.clone() };
+
+    let region = board_area.difference(&copper.buffer_with_style(round(radius + clearance)));
     let operation = FabOperation::clear(region, depth, radius, resolution);
 
     if let FabOperation::Engrave(rings) = &operation {
         let paths = MultiLineString::new(rings.iter().flat_map(|r| r.contours.iter().cloned()).collect());
         let swept = paths.buffer_with_style(round(radius).line_cap(LineCap::Round(resolution / radius)));
-        let left = board_area.difference(&copper).difference(&swept).unsigned_area();
+        let left = board_area.difference(&kept).difference(&swept).unsigned_area();
         if left > 0.01 {
             warn!("Job {} leaves {left:.3} mm^2 that the tool does not reach", job.name);
         }
@@ -83,7 +87,7 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Resul
     }
 
     let mut fd = match job.kind {
-        JobKind::Clear { depth } => clear(config, job, tool, depth)?,
+        JobKind::Clear { depth, clearance } => clear(config, job, tool, depth, clearance)?,
         _ => {
             let input = job.input.as_ref().context("the config ensures other jobs have an input")?;
             FabData::new(&config.machine, &job.kind, tool, Input::open(input, config.machine.resolution)?)?
@@ -130,4 +134,55 @@ pub fn overviews(config: &FabConfig, frame: Option<&Frame>, fds: &[FabData]) -> 
     }
 
     Ok(overviews)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use geo::Coord;
+
+    use super::*;
+    use crate::tests::OUTDIR;
+
+    /// The nearest the centre of a 1 mm end mill comes to a 2 mm pad in the middle of a 6 mm board.
+    fn nearest_to_pad(clearance: f64) -> Result<f64> {
+        let dir = Path::new(OUTDIR).join(format!("job-clear-{clearance}"));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("board.svg"), r#"<svg><path style="fill:none; stroke-width:0.1" d="M0 0 H6 V6 H0 Z"/></svg>"#)?;
+        std::fs::write(dir.join("copper.svg"), r#"<svg><path d="M2 2 H4 V4 H2 Z"/></svg>"#)?;
+
+        let config: FabConfig = format!("
+            name = \"test\"
+            outdir = \"out\"
+            machine = {{ resolution = 0.1, safe_height = 2.5 }}
+            board = {{ outline = \"board.svg\", flip = \"x\" }}
+            tools.e10 = {{ shape = \"square\", diameter = 1.0, feed = 200, rpm = 12000 }}
+            [[jobs]]
+            name = \"clear\"
+            input = \"copper.svg\"
+            tool = \"e10\"
+            side = \"bottom\"
+            kind = \"clear\"
+            depth = 0.1
+            clearance = {clearance}
+        ").parse::<FabConfig>()?.relative_to(&dir);
+
+        let frame = frame(&config)?;
+        let FabOperation::Engrave(rings) = make(&config, frame.as_ref(), &config.jobs[0])?.operation else {
+            unreachable!();
+        };
+
+        // Turning the board over about x at its middle keeps the pad where it is
+        let distance = |p: &Coord| ((2.0 - p.x).max(p.x - 4.0).max(0.0)).hypot((2.0 - p.y).max(p.y - 4.0).max(0.0));
+        Ok(rings.iter().flat_map(|r| &r.contours).flat_map(|c| &c.0).map(distance).fold(f64::INFINITY, f64::min))
+    }
+
+    #[test]
+    fn clearing_clearance() -> Result<()> {
+        assert!((nearest_to_pad(0.0)? - 0.5).abs() < 0.01);
+        assert!((nearest_to_pad(0.3)? - 0.8).abs() < 0.01);
+        Ok(())
+    }
 }

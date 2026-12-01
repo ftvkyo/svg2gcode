@@ -93,6 +93,11 @@ pub enum JobKind {
     /// The board's area away from the copper.
     Clear {
         depth: f64,
+        /// Gap between the copper and the cut, 0 by default.
+        /// To leave the copper's edge to an isolate job, put the cut inside that job's band, which runs from its `clearance` to at least `clearance + width`:
+        /// isolating at 0.12 with a width of 0.3 cuts 0.12 to 0.42 from the copper, so clear at about 0.3.
+        #[serde(default)]
+        clearance: f64,
     },
 }
 
