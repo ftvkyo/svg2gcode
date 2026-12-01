@@ -104,6 +104,14 @@ kind = "isolate"
 depth = 0.1
 clearance = 0.12
 
+# Engrave the labels and outlines of the components
+[[jobs]]
+name = "silkscreen"
+input = "cryptodancer-F_SilkS.svg"
+tool = "v"
+kind = "engrave"
+depth = 0.1
+
 # Cut the edge
 [[jobs]]
 name = "edge"

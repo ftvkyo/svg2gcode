@@ -10,7 +10,7 @@ use log::info;
 use resvg::{tiny_skia::{self, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform}, usvg};
 
 use super::*;
-use crate::fab::FabContourData;
+use crate::fab::{FabContourData, FabOperation};
 
 
 /// Pixels per mm
@@ -144,7 +144,9 @@ fn make_path(contours: &[LineString]) -> tiny_skia::Path {
         for p in points {
             pb.line_to(p.x() as f32, p.y() as f32);
         }
-        pb.close();
+        if contour.is_closed() {
+            pb.close();
+        }
     }
     pb.finish().unwrap()
 }
@@ -250,19 +252,12 @@ fn check_copper(board: &str, layer_name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Edge.Cuts: the outline contours as strokes against KiCad's, lost and extra length in mm beyond 0.15 mm.
-/// Then every cut contour should run outside the board at `CUT_OFFSET` from the outline.
-fn check_edge(board: &str) -> Result<()> {
-    init_test_logger();
-    let layer_name = "Edge_Cuts";
-    let (text, png) = layer(board, layer_name)?;
+/// `contours` as strokes against KiCad's, lost and extra length in mm beyond 0.15 mm.
+/// Returns the frame and KiCad's strokes in it.
+fn check_strokes(board: &str, layer_name: &str, text: &str, png: &Path, contours: &[LineString]) -> Result<(Frame, Vec<bool>)> {
+    let path = make_path(contours);
 
-    let outlines = primitives(&text)?.outlines(RESOLUTION);
-    let contours = FabContourData::new(outlines.clone(), vec![0.0], 0.0, RESOLUTION).contours;
-    let cuts = FabContourData::new(outlines, vec![0.0], CUT_OFFSET, RESOLUTION).contours;
-    let path = make_path(&contours);
-
-    let reference = Reference::new(&with_stroke_width(&text, STROKE))?;
+    let reference = Reference::new(&with_stroke_width(text, STROKE))?;
     let bounds = reference.bounds().map_or(path.bounds(), |b| b.join(&path.bounds()).unwrap());
     let frame = Frame::new(bounds);
 
@@ -273,13 +268,28 @@ fn check_edge(board: &str) -> Result<()> {
     let theirs = reference.render(&frame);
 
     let cmp = Comparison::new(&theirs, &ours, &frame, 0.15);
-    cmp.save(&theirs, &ours, &frame, &png)?;
+    cmp.save(&theirs, &ours, &frame, png)?;
 
     let (lost, extra) = cmp.areas();
     let (lost, extra) = (lost / STROKE, extra / STROKE);
     info!("{board} {layer_name}: lost {lost:.1} mm, extra {extra:.1} mm");
     ensure!(lost <= MAX_LENGTH && extra <= MAX_LENGTH,
         "{board} {layer_name}: lost {lost:.1} mm, extra {extra:.1} mm, max {MAX_LENGTH}, see {png:?}");
+
+    Ok((frame, theirs))
+}
+
+/// Edge.Cuts: the outline contours as strokes against KiCad's.
+/// Then every cut contour should run outside the board at `CUT_OFFSET` from the outline.
+fn check_edge(board: &str) -> Result<()> {
+    init_test_logger();
+    let layer_name = "Edge_Cuts";
+    let (text, png) = layer(board, layer_name)?;
+
+    let outlines = primitives(&text)?.outlines(RESOLUTION);
+    let contours = FabContourData::new(outlines.clone(), vec![0.0], 0.0, RESOLUTION).contours;
+    let cuts = FabContourData::new(outlines, vec![0.0], CUT_OFFSET, RESOLUTION).contours;
+    let (frame, theirs) = check_strokes(board, layer_name, &text, &png, &contours)?;
 
     let w = frame.w as usize;
     let mut bad = vec![];
@@ -316,10 +326,25 @@ fn check_edge(board: &str) -> Result<()> {
     Ok(())
 }
 
+/// Silkscreen: the engraved paths as strokes against KiCad's.
+fn check_silkscreen(board: &str, layer_name: &str) -> Result<()> {
+    init_test_logger();
+    let (text, png) = layer(board, layer_name)?;
+
+    let (lines, filled) = primitives(&text)?.centrelines(RESOLUTION);
+    let FabOperation::Engrave(rings) = FabOperation::engrave(lines, filled, 0.0, RESOLUTION) else {
+        unreachable!();
+    };
+    check_strokes(board, layer_name, &text, &png, &rings[0].contours)?;
+
+    Ok(())
+}
+
 
 #[test]
 fn cryptodancer() -> Result<()> {
     check_copper("cryptodancer", "B_Cu")?;
+    check_silkscreen("cryptodancer", "F_SilkS")?;
     check_edge("cryptodancer")
 }
 

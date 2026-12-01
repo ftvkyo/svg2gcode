@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use geo::{Area, Coord, LineString, Polygon, Vector2DOps};
 
 use super::*;
-use crate::{check::check, config::FabConfig, io::gcode::make_gcode, job};
+use crate::{check::check, config::FabConfig, io::gcode::make_gcode, job, shape::EPSILON};
 
 
 /// What a job's G-code does, independent of the order and the formatting of its moves.
@@ -24,6 +24,7 @@ struct GCodeSummary {
     depths: BTreeSet<String>,
     passes_cw: usize,
     passes_ccw: usize,
+    passes_open: usize,
     area_cw: f64,
     area_ccw: f64,
     drills: BTreeSet<String>,
@@ -47,7 +48,9 @@ impl GCodeSummary {
         let mut pass_moved = false;
 
         let end_pass = |summary: &mut Self, pass: &mut Vec<Coord>| {
-            if pass.len() > 2 {
+            if pass.len() > 1 && (pass[0] - pass[pass.len() - 1]).magnitude() > EPSILON {
+                summary.passes_open += 1;
+            } else if pass.len() > 2 {
                 let area = Polygon::new(LineString::from(std::mem::take(pass)), vec![]).signed_area();
                 if area < 0.0 {
                     summary.passes_cw += 1;
@@ -136,9 +139,12 @@ impl GCodeSummary {
             writeln!(out, "  tabs {}", self.tabs).unwrap();
         }
         writeln!(out, "  depths {}", if self.depths.is_empty() { "none".into() } else { join(&self.depths) }).unwrap();
-        if self.passes_cw + self.passes_ccw > 0 {
+        if self.passes_cw + self.passes_ccw + self.passes_open > 0 {
             writeln!(out, "  cut {:.3}", self.cut).unwrap();
             writeln!(out, "  passes cw {} ccw {}", self.passes_cw, self.passes_ccw).unwrap();
+            if self.passes_open > 0 {
+                writeln!(out, "  passes open {}", self.passes_open).unwrap();
+            }
             writeln!(out, "  area cw {:.3} ccw {:.3}", self.area_cw, self.area_ccw).unwrap();
         }
         for drill in &self.drills {
