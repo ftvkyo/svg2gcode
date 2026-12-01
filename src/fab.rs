@@ -1,5 +1,5 @@
 use anyhow::{bail, ensure, Result};
-use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, LineString, MultiPolygon, Orient, Polygon, Simplify, Vector2DOps};
+use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, Distance, Euclidean, Intersects, LineString, MultiPolygon, Orient, Point, Polygon, Simplify, Vector2DOps};
 use log::{debug, warn};
 
 use crate::{config::{JobKind, MachineConfig, Side, ToolConfig}, io::Input, shape::EPSILON};
@@ -248,6 +248,36 @@ impl FabOperation {
 fn steps(depth: f64, step: f64) -> Vec<f64> {
     let passes = (depth / step - EPSILON).ceil().max(1.0) as usize;
     (1..=passes).map(|pass| (step * pass as f64).min(depth)).collect()
+}
+
+/// Separate pieces of `copper` that a ring `offset` around it goes around together, and the smallest gap between two of them.
+pub fn unseparated(copper: &MultiPolygon, offset: f64, resolution: f64) -> Option<(usize, f64)> {
+    if offset <= 0.0 {
+        return None;
+    }
+
+    let pieces = unary_union(&copper.orient(Direction::Default));
+    let grown = pieces.buffer_with_style(BufferStyle::new(offset).line_join(LineJoin::Round(resolution / offset)));
+
+    let mut count = 0;
+    let mut gap = f64::INFINITY;
+
+    for area in &grown {
+        // A piece's edge is inside the area grown from it
+        let inside: Vec<_> = pieces.iter().filter(|p| area.intersects(&Point::from(p.exterior().0[0]))).collect();
+        if inside.len() < 2 {
+            continue;
+        }
+
+        count += inside.len();
+        for (i, a) in inside.iter().enumerate() {
+            for b in &inside[i + 1..] {
+                gap = gap.min(Euclidean.distance(*a, *b));
+            }
+        }
+    }
+
+    (count > 0).then_some((count, gap))
 }
 
 /// Offsets of the tool's centre for isolation rings that overlap by half the cut until they clear `width`.
@@ -593,6 +623,18 @@ mod tests {
         // Each square on its own, every ring of it one contour
         assert_eq!(regions.len(), 2);
         assert!(regions.iter().flatten().all(|r| r.contours.len() == 1));
+    }
+
+    #[test]
+    fn unseparated_copper() {
+        let square = |x: f64| polygon![(x: x, y: 0.0), (x: x + 1.0, y: 0.0), (x: x + 1.0, y: 1.0), (x: x, y: 1.0)];
+        let copper = MultiPolygon::new(vec![square(0.0), square(1.5), square(5.0)]);
+
+        // A ring 0.25 off touches between the squares 0.5 apart, the third stays on its own
+        let (count, gap) = unseparated(&copper, 0.26, 0.05).unwrap();
+        assert_eq!(count, 2);
+        assert!((gap - 0.5).abs() < 1e-9);
+        assert!(unseparated(&copper, 0.24, 0.05).is_none());
     }
 
     #[test]

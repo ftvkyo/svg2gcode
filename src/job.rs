@@ -3,7 +3,7 @@ use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Directio
 use log::warn;
 use svg::Document;
 
-use crate::{config::{BoardConfig, FabConfig, JobConfig, JobKind, Side, ToolConfig, ToolShape}, fab::{FabData, FabOperation, Hole, Speeds}, frame::Frame, io::{svg_input::process_svg, svg_output::make_svg, Input}};
+use crate::{config::{BoardConfig, FabConfig, JobConfig, JobKind, Side, ToolConfig, ToolShape}, fab::{unseparated, FabData, FabOperation, Hole, Speeds}, frame::Frame, io::{svg_input::process_svg, svg_output::make_svg, Input}};
 
 
 /// The area inside the board's outline, in SVG coordinates.
@@ -93,6 +93,14 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Resul
             FabData::new(&config.machine, &job.kind, tool, Input::open(input, config.machine.resolution)?)?
         },
     };
+
+    // The innermost ring goes around pieces of copper closer than twice its offset together, leaving them shorted
+    if let JobKind::Isolate { depth, clearance, .. } = job.kind {
+        let offset = clearance + tool.shape.radius(depth);
+        if let Some((count, gap)) = unseparated(&fd.copper, offset, config.machine.resolution) {
+            warn!("Job {} does not separate {count} copper pieces: gaps of {gap:.2} mm need clearance + cut radius under {:.2} mm", job.name, gap / 2.0);
+        }
+    }
 
     if let Some(frame) = frame {
         let side = job.side().context("the config ensures jobs have a side")?;
