@@ -4,10 +4,20 @@ use log::warn;
 use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole, Speeds, Tabs}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
+/// Vertices `contour` can start at: any of a ring, either end of an open path.
+fn starts(contour: &LineString) -> Vec<usize> {
+    let last = contour.0.len() - 1;
+    if contour.is_closed() {
+        (0..last).collect()
+    } else {
+        vec![0, last]
+    }
+}
+
 fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) {
     return contours.iter()
         .enumerate()
-        .flat_map(|(ci, c)| c.0[..c.0.len() - 1].iter().enumerate().map(move |(vi, &p)| (ci, vi, p)))
+        .flat_map(|(ci, c)| starts(c).into_iter().map(move |vi| (ci, vi, c.0[vi])))
         .min_by(|(_, _, a), (_, _, b)| (*a - now).magnitude_squared().total_cmp(&(*b - now).magnitude_squared()))
         .map(|(ci, vi, _)| (ci, vi))
         .unwrap();
@@ -65,20 +75,21 @@ fn mill_contours(gcode: &mut GCodeGenerator, data: &FabContourData, now: &mut Co
     while !contours.is_empty() {
         let (ci, vi) = find_next_contour(&contours, *now);
         let contour = contours.remove(ci);
-
-        assert!(contour.is_closed());
+        let closed = contour.is_closed();
 
         let len = contour.0.len();
-        let ring: Vec<_> = contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).copied().collect();
+        let path: Vec<_> = match closed {
+            true => contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).copied().collect(),
+            false if vi == 0 => contour.0.clone(),
+            false => contour.0.iter().rev().copied().collect(),
+        };
 
         // Outside contours run clockwise
         let tabs = data.tabs.filter(|_| contour.is_cw());
-        let ring = tabs.and_then(|tabs| split_at_tabs(&ring, &tabs, *now))
-            .unwrap_or_else(|| ring.iter().map(|&p| (p, false)).collect());
+        let mut path = tabs.and_then(|tabs| split_at_tabs(&path, &tabs, *now))
+            .unwrap_or_else(|| path.iter().map(|&p| (p, false)).collect());
 
-        *now = ring[0].0;
-
-        gcode.rapid(now.x, now.y);
+        gcode.rapid(path[0].0.x, path[0].0.y);
         gcode.engage();
 
         for &depth in &data.depths {
@@ -87,16 +98,23 @@ fn mill_contours(gcode: &mut GCodeGenerator, data: &FabContourData, now: &mut Co
             let tab_top = tabs.filter(|t| depth > t.depth + EPSILON).map(|t| -t.depth);
             let mut lifted = false;
 
-            for &(p, in_tab) in &ring[1..] {
+            for &(p, in_tab) in &path[1..] {
                 if let Some(z) = tab_top && in_tab != lifted {
                     gcode.move_z(if in_tab { z } else { -depth });
                     lifted = in_tab;
                 }
                 gcode.move_xy(p.x, p.y);
             }
+
+            // An open path ends away from its start, so the next pass runs it back
+            if !closed {
+                path.reverse();
+            }
         }
 
         gcode.disengage();
+
+        *now = path[0].0;
     }
 }
 
@@ -290,5 +308,23 @@ mod tests {
 
         let rapid = gcode.lines().find(|l| l.starts_with("G0 X")).unwrap();
         assert_eq!(rapid, "G0 X10.0000 Y10.0000");
+    }
+
+    #[test]
+    fn open_paths() {
+        let first = LineString::from(vec![(5.0, 0.0), (1.0, 0.0)]);
+        let second = LineString::from(vec![(1.0, 1.0), (1.0, 5.0)]);
+        let data = FabContourData { contours: vec![second, first], depths: vec![0.25, 0.5], tabs: None };
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
+
+        // From the nearer end, there and back without closing, then on from where the tool is
+        let moves: Vec<_> = gcode.lines()
+            .filter(|l| l.starts_with("G0 X") || l.starts_with("G1 X"))
+            .map(|l| l.split(" F").next().unwrap())
+            .collect();
+        assert_eq!(moves, [
+            "G0 X1.0000 Y0.0000", "G1 X5.0000 Y0.0000", "G1 X1.0000 Y0.0000",
+            "G0 X1.0000 Y1.0000", "G1 X1.0000 Y5.0000", "G1 X1.0000 Y1.0000",
+        ]);
     }
 }

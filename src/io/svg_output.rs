@@ -1,4 +1,4 @@
-use geo::{LineString, Point};
+use geo::LineString;
 use svg::{node::element, Document};
 
 use crate::fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole};
@@ -39,7 +39,11 @@ impl ViewBox {
     }
 }
 
-fn make_svg_path(mut points: impl Iterator<Item = Point>, view_box: &mut ViewBox) -> element::Path {
+fn make_svg_path(contour: &LineString, view_box: &mut ViewBox) -> element::Path {
+    let closed = contour.is_closed();
+
+    // A ring closes onto its first point instead of repeating it
+    let mut points = contour.points().skip(closed as usize);
     let p0 = points.next().unwrap();
 
     let mut data = element::path::Data::new();
@@ -51,7 +55,9 @@ fn make_svg_path(mut points: impl Iterator<Item = Point>, view_box: &mut ViewBox
         view_box.include(p.x_y());
     }
 
-    data = data.close();
+    if closed {
+        data = data.close();
+    }
 
     element::Path::new()
         .set("d", data)
@@ -65,7 +71,7 @@ fn make_svg_paths<'a>(contours: impl IntoIterator<Item = &'a LineString>, fill: 
         .set("stroke-width", 1);
 
     for contour in contours {
-        g_contours = g_contours.add(make_svg_path(contour.points().skip(1), view_box));
+        g_contours = g_contours.add(make_svg_path(contour, view_box));
     }
 
     g_contours
