@@ -115,7 +115,7 @@ impl GCodeSummary {
                     }
                     pass_moved = true;
                 },
-                Some("G90" | "G21" | "G17" | "G4" | "M3" | "M5" | "M2") => {},
+                Some("G90" | "G21" | "G17" | "G4" | "M3" | "M5" | "M30") => {},
                 Some(w) if w.starts_with('S') => {
                     summary.rpms.insert(word(line, 'S').context("S without a value")?.to_string());
                 },

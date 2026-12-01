@@ -153,8 +153,8 @@ impl GCodeGenerator {
 
     pub fn into_string(mut self) -> String {
         always_assert_eq!(self.state, Stopped);
-        self.actions.push(format!("M2"));
-        self.actions.join("\n")
+        self.actions.push(format!("M30"));
+        self.actions.join("\n") + "\n"
     }
 }
 
@@ -171,5 +171,11 @@ mod tests {
 
         gcode.rapid(-0.0, -0.00001);
         assert_eq!(gcode.actions.last().unwrap(), "G0 X0.0000 Y0.0000");
+    }
+
+    #[test]
+    fn program_end() {
+        let gcode = GCodeGenerator::new(Speeds { feed: 100.0, plunge: 100.0, rpm: 10000.0 }, 2.0, None);
+        assert!(gcode.into_string().ends_with("\nM30\n"));
     }
 }
