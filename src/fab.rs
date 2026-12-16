@@ -248,6 +248,12 @@ impl FabOperation {
     }
 }
 
+/// Round joins and caps for a buffer of `distance`, their chords at most `deviation` inside the arcs.
+pub fn round(distance: f64, deviation: f64) -> BufferStyle<f64> {
+    let angle = 2.0 * (1.0 - (deviation / distance.abs()).min(1.0)).acos();
+    BufferStyle::new(distance).line_join(LineJoin::Round(angle)).line_cap(LineCap::Round(angle))
+}
+
 /// Depths of passes down to `depth`, at most `step` apart.
 fn steps(depth: f64, step: f64) -> Vec<f64> {
     let passes = (depth / step - EPSILON).ceil().max(1.0) as usize;

@@ -2,6 +2,7 @@ mod concept;
 mod fixtures;
 mod generated;
 mod stress;
+mod sweep;
 mod visual;
 
 use std::path::Path;
@@ -21,6 +22,13 @@ fn ensure_dir(dir: impl AsRef<Path>) -> Result<()> {
     }
     ensure!(dir.is_dir(), "{dir:?} should be a directory");
     Ok(())
+}
+
+/// The number after `letter` in a line of G-code.
+pub fn word(line: &str, letter: char) -> Option<f64> {
+    line.split_whitespace()
+        .find_map(|w| w.strip_prefix(letter))
+        .and_then(|v| v.parse().ok())
 }
 
 pub fn init_test_logger() {

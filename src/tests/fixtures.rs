@@ -1,15 +1,23 @@
 //! Whole boards from `tests/fixtures/`, run job by job.
 //! Each job's G-code is summarised and compared against the board's `summary.txt`.
 //! `BLESS=1 cargo test` rewrites the summaries instead.
+//! Isolation and clearing should keep their clearance from the copper, read back from the G-code.
 //! The G-code and the overview SVGs land in `tmp/test-output/fixture-<board>/`.
 
 use std::{collections::BTreeSet, fmt::Write, path::Path};
 
 use anyhow::{bail, Context, Result};
-use geo::{Area, Coord, LineString, Polygon, Vector2DOps};
+use geo::{Area, BooleanOps, Buffer, Coord, LineString, Polygon, Vector2DOps};
 
 use super::*;
-use crate::{check::check, config::FabConfig, io::gcode::make_gcode, job, shape::EPSILON};
+use super::sweep::sweep;
+use crate::{check::check, config::{FabConfig, JobKind}, io::gcode::make_gcode, job, shape::EPSILON};
+
+
+/// How far a cut read back from the G-code may stray from the geometry it is made from: contours are simplified within a fifth of the resolution.
+fn tolerance(resolution: f64) -> f64 {
+    resolution / 5.0 + resolution / 10.0
+}
 
 
 /// What a job's G-code does, independent of the order and the formatting of its moves.
@@ -29,12 +37,6 @@ struct GCodeSummary {
     area_ccw: f64,
     drills: BTreeSet<String>,
     bores: BTreeSet<String>,
-}
-
-fn word(line: &str, letter: char) -> Option<f64> {
-    line.split_whitespace()
-        .find_map(|w| w.strip_prefix(letter))
-        .and_then(|v| v.parse().ok())
 }
 
 impl GCodeSummary {
@@ -209,6 +211,13 @@ fn check_board(board: &str) -> Result<()> {
         let gcode = make_gcode(&config.machine, &fd);
         std::fs::write(outdir.join(config.program_name(index)), &gcode)?;
         GCodeSummary::new(&gcode)?.write(&mut summary);
+
+        if let JobKind::Isolate { clearance, .. } | JobKind::Clear { clearance, .. } = job.kind {
+            let resolution = config.machine.resolution;
+            let swept = sweep(&gcode, &config.tools[&job.tool].shape, 0.0, resolution)?;
+            let entered = swept.intersection(&fd.copper.buffer(clearance - tolerance(resolution))).unsigned_area();
+            ensure!(entered < 1e-4, "{board} {} cuts {entered:.4} mm^2 closer than {clearance} mm to the copper", job.name);
+        }
 
         fds.push(fd);
     }
