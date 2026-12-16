@@ -1,7 +1,7 @@
-use geo::{Coord, LineString, Vector2DOps, Winding};
+use geo::{Buffer, Coord, Intersects, Line, LineString, MultiPolygon, Point, Vector2DOps, Winding};
 use log::warn;
 
-use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole, Speeds, Tabs}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
+use crate::{config::MachineConfig, fab::{round, FabContourData, FabData, FabHoleData, FabOperation, Hole, Speeds, Tabs}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
 /// Where to enter `contour` nearest to `now`: either end of an open path, or anywhere along a ring.
@@ -103,25 +103,99 @@ fn split_at_tabs(ring: &[Coord], tabs: &Tabs, now: Coord) -> Option<Vec<(Coord, 
 }
 
 
-/// Mills every contour of `data`, nearest first from `now`, which ends where the tool is.
-fn mill_contours(gcode: &mut GCodeGenerator, data: &FabContourData, now: &mut Coord) {
+/// Where the tool is, and how deep if it stayed down after a contour.
+struct Tool {
+    at: Coord,
+    down: Option<f64>,
+}
+
+impl Tool {
+    fn new() -> Self {
+        Self { at: Coord { x: 0.0, y: 0.0 }, down: None }
+    }
+
+    fn lift(&mut self, gcode: &mut GCodeGenerator) {
+        if self.down.take().is_some() {
+            gcode.disengage();
+        }
+    }
+}
+
+
+/// Where the tool may feed from one contour to the next without lifting: within `room`, at most `reach` far.
+struct Links {
+    room: MultiPolygon,
+    reach: f64,
+}
+
+impl Links {
+    /// For `fd`'s contours at `depth`: the room is where the tool's centre cuts at most a tenth of the resolution beyond what `fd` cuts anyway,
+    /// the reach as far as the tool feeds in the time it takes to feed back down from the retract height.
+    fn new(config: &MachineConfig, fd: &FabData, depth: f64) -> Self {
+        let resolution = config.resolution;
+        let retract = config.retract.unwrap_or(config.safe_height);
+
+        // The shrunk area's round joins stray inside their arcs by up to a hundredth of the resolution, which comes off the slack
+        let inset = fd.shape.radius(depth) - resolution / 10.0 + resolution / 100.0;
+        let room = match inset > 0.0 {
+            true => fd.swept(0.0, resolution).buffer_with_style(round(-inset, resolution / 100.0)),
+            false => MultiPolygon::new(vec![]),
+        };
+
+        Self {
+            room,
+            reach: fd.speeds.feed * (retract + depth) / fd.speeds.plunge,
+        }
+    }
+
+    /// Whether `line` is short enough, and starts in the room without crossing its edge.
+    fn allow(&self, line: Line) -> bool {
+        let length = line.delta().magnitude();
+        length < EPSILON || length <= self.reach
+            && self.room.intersects(&Point::from(line.start))
+            && !self.room.iter()
+                .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+                .flat_map(|ring| ring.lines())
+                .any(|edge| edge.intersects(&line))
+    }
+}
+
+
+/// Mills every contour of `data`, nearest first from where the tool is.
+/// Contours cut in one pass follow on at depth where `links` allow.
+fn mill_contours(gcode: &mut GCodeGenerator, data: &FabContourData, tool: &mut Tool, links: Option<&Links>) {
+    let single = match (data.depths.as_slice(), data.tabs) {
+        ([depth], None) => Some(*depth),
+        _ => None,
+    };
+
     let mut contours: Vec<_> = data.contours.iter().collect();
     while !contours.is_empty() {
-        let (ci, at) = find_next_contour(&contours, *now);
+        let (ci, at) = find_next_contour(&contours, tool.at);
         let contour = contours.remove(ci);
         let closed = contour.is_closed();
         let path = path_from(contour, at);
 
         // Outside contours run clockwise
         let tabs = data.tabs.filter(|_| contour.is_cw());
-        let mut path = tabs.and_then(|tabs| split_at_tabs(&path, &tabs, *now))
+        let mut path = tabs.and_then(|tabs| split_at_tabs(&path, &tabs, tool.at))
             .unwrap_or_else(|| path.iter().map(|&p| (p, false)).collect());
 
-        gcode.rapid(path[0].0.x, path[0].0.y);
-        gcode.engage();
+        let start = path[0].0;
+        let linked = tool.down.is_some() && tool.down == single && links.is_some_and(|links| links.allow(Line::new(tool.at, start)));
+
+        if linked {
+            gcode.move_xy(start.x, start.y);
+        } else {
+            tool.lift(gcode);
+            gcode.rapid(start.x, start.y);
+            gcode.engage();
+        }
 
         for &depth in &data.depths {
-            gcode.move_z(-depth);
+            if !linked {
+                gcode.move_z(-depth);
+            }
 
             let tab_top = tabs.filter(|t| depth > t.depth + EPSILON).map(|t| -t.depth);
             let mut lifted = false;
@@ -140,22 +214,25 @@ fn mill_contours(gcode: &mut GCodeGenerator, data: &FabContourData, now: &mut Co
             }
         }
 
-        gcode.disengage();
-
-        *now = path[0].0;
+        tool.at = path[0].0;
+        tool.down = single;
+        if single.is_none() {
+            gcode.disengage();
+        }
     }
 }
 
 
-fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds: Speeds) -> String {
+fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds: Speeds, links: Option<&Links>) -> String {
     let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
 
     gcode.spindle_start_cwise(config.spinup);
 
-    let mut now = Coord { x: 0.0, y: 0.0 };
+    let mut tool = Tool::new();
     for data in rings {
-        mill_contours(&mut gcode, data, &mut now);
+        mill_contours(&mut gcode, data, &mut tool, links);
     }
+    tool.lift(&mut gcode);
 
     gcode.spindle_stop();
 
@@ -172,23 +249,24 @@ fn distance_to(data: &FabContourData, now: Coord) -> f64 {
 
 
 /// Clears every region, nearest first from where the tool is, all of its rings before the next.
-fn make_gcode_regions(config: &MachineConfig, regions: &[Vec<FabContourData>], speeds: Speeds) -> String {
+fn make_gcode_regions(config: &MachineConfig, regions: &[Vec<FabContourData>], speeds: Speeds, links: Option<&Links>) -> String {
     let mut regions: Vec<_> = regions.iter().collect();
 
     let mut gcode = GCodeGenerator::new(speeds, config.safe_height, config.retract);
 
     gcode.spindle_start_cwise(config.spinup);
 
-    let mut now = Coord { x: 0.0, y: 0.0 };
+    let mut tool = Tool::new();
     while !regions.is_empty() {
         let next = (0..regions.len())
-            .min_by(|&a, &b| distance_to(&regions[a][0], now).total_cmp(&distance_to(&regions[b][0], now)))
+            .min_by(|&a, &b| distance_to(&regions[a][0], tool.at).total_cmp(&distance_to(&regions[b][0], tool.at)))
             .unwrap();
 
         for data in regions.remove(next) {
-            mill_contours(&mut gcode, data, &mut now);
+            mill_contours(&mut gcode, data, &mut tool, links);
         }
     }
+    tool.lift(&mut gcode);
 
     gcode.spindle_stop();
 
@@ -257,7 +335,9 @@ fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, slots: &FabCont
         gcode.disengage();
     }
 
-    mill_contours(&mut gcode, slots, &mut now);
+    let mut tool = Tool { at: now, down: None };
+    mill_contours(&mut gcode, slots, &mut tool, None);
+    tool.lift(&mut gcode);
 
     gcode.spindle_stop();
 
@@ -268,9 +348,15 @@ fn make_gcode_boring(config: &MachineConfig, data: &FabHoleData, slots: &FabCont
 pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
     let speeds = fd.speeds;
     match &fd.operation {
-        FabOperation::Engrave(rings) => make_gcode_contours(config, rings, speeds),
-        FabOperation::Clear(regions) => make_gcode_regions(config, regions, speeds),
-        FabOperation::Cut(data) => make_gcode_contours(config, std::slice::from_ref(data), speeds),
+        FabOperation::Engrave(rings) => {
+            let links = rings.first().map(|data| Links::new(config, fd, data.depths[0]));
+            make_gcode_contours(config, rings, speeds, links.as_ref())
+        },
+        FabOperation::Clear(regions) => {
+            let links = regions.first().map(|rings| Links::new(config, fd, rings[0].depths[0]));
+            make_gcode_regions(config, regions, speeds, links.as_ref())
+        },
+        FabOperation::Cut(data) => make_gcode_contours(config, std::slice::from_ref(data), speeds, None),
 
         FabOperation::Drilling(data) => make_gcode_drilling(config, data, speeds),
 
@@ -286,7 +372,10 @@ pub fn make_gcode(config: &MachineConfig, fd: &FabData) -> String {
 
 #[cfg(test)]
 mod tests {
+    use geo::{polygon, Area, BooleanOps};
+
     use super::*;
+    use crate::config::{JobKind, ToolShape};
 
     const CONFIG: MachineConfig = MachineConfig { resolution: 0.1, safe_height: 2.0, retract: Some(0.5), spinup: 2.0 };
     const SPEEDS: Speeds = Speeds { feed: 100.0, plunge: 50.0, rpm: 10000.0 };
@@ -323,7 +412,7 @@ mod tests {
     fn contour_passes() {
         let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
         let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5, 0.75], tabs: None };
-        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS, None);
 
         let count = |line| gcode.lines().filter(|&l| l == line).count();
         assert_eq!(count("G0 Z0.5000"), 1);
@@ -336,7 +425,7 @@ mod tests {
     fn plunge_feed() {
         let square = LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
         let data = FabContourData { contours: vec![square], depths: vec![0.25, 0.5], tabs: None };
-        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS, None);
 
         let feeds: Vec<_> = gcode.lines().filter_map(|l| l.split_once(" F").map(|(_, f)| f)).collect();
         assert_eq!(feeds, ["100", "50", "100", "50", "100"]);
@@ -348,7 +437,7 @@ mod tests {
         let square = LineString::from(vec![(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0), (0.0, 0.0)]);
         let tabs = Tabs { count: 2, length: 4.0, depth: 1.0 };
         let data = FabContourData { contours: vec![square], depths: vec![0.5, 1.5], tabs: Some(tabs) };
-        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS, None);
 
         let count = |line| gcode.lines().filter(|&l| l.starts_with(line)).count();
         // Only the pass below the tabs' top climbs over both of them
@@ -366,10 +455,48 @@ mod tests {
         let near = LineString::from(vec![(11.0, 11.0), (10.0, 11.0), (10.0, 10.0), (11.0, 10.0), (11.0, 11.0)]);
         let far = LineString::from(vec![(20.0, 20.0), (21.0, 20.0), (21.0, 21.0), (20.0, 21.0), (20.0, 20.0)]);
         let data = FabContourData { contours: vec![far, near], depths: vec![0.25], tabs: None };
-        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS, None);
 
         let rapid = gcode.lines().find(|l| l.starts_with("G0 X")).unwrap();
         assert_eq!(rapid, "G0 X10.0000 Y10.0000");
+    }
+
+    #[test]
+    fn linked_rings() {
+        let square = |a: f64, b: f64| LineString::from(vec![(a, a), (a, b), (b, b), (b, a), (a, a)]);
+        let ring = |a: f64, b: f64| FabContourData { contours: vec![square(a, b)], depths: vec![0.25], tabs: None };
+        let rings = vec![ring(0.0, 10.0), ring(1.0, 9.0)];
+        let plunges = |room: MultiPolygon| {
+            let links = Links { room, reach: 2.0 };
+            make_gcode_regions(&CONFIG, &[rings.clone()], SPEEDS, Some(&links)).lines().filter(|&l| l.starts_with("G1 Z0")).count()
+        };
+
+        // From one ring to the next at depth, unless the way there leaves the room
+        let outer = MultiPolygon::new(vec![geo::Rect::new((-1.0, -1.0), (11.0, 11.0)).to_polygon()]);
+        assert_eq!(plunges(outer), 1);
+        let band = MultiPolygon::new(vec![geo::Polygon::new(square(-1.0, 11.0), vec![square(0.5, 9.5)])]);
+        assert_eq!(plunges(band), 2);
+    }
+
+    #[test]
+    fn link_room() {
+        // An L-shaped region cleared with a 3 mm end mill, whose inside corner rounds the room
+        let region = MultiPolygon::new(vec![polygon![(x: 0.0, y: 0.0), (x: 20.0, y: 0.0), (x: 20.0, y: 8.0), (x: 8.0, y: 8.0), (x: 8.0, y: 20.0), (x: 0.0, y: 20.0)]]);
+        let fd = FabData {
+            speeds: SPEEDS,
+            shape: ToolShape::Square { diameter: 3.0 },
+            operation: FabOperation::clear(region, 0.25, 1.5, CONFIG.resolution),
+            kind: JobKind::Clear { depth: 0.25, clearance: 0.0, stepover: 0.5 },
+            side: None,
+            copper: MultiPolygon::new(vec![]),
+        };
+        let links = Links::new(&CONFIG, &fd, 0.25);
+
+        // Anywhere in the room, the tool cuts at most a tenth of the resolution beyond the rings
+        let resolution = CONFIG.resolution;
+        let reach = links.room.buffer_with_style(round(1.5, resolution / 100.0));
+        let beyond = reach.difference(&fd.swept(0.0, resolution).buffer(resolution / 10.0 + resolution / 100.0)).unsigned_area();
+        assert!(beyond < 1e-6, "{beyond}");
     }
 
     #[test]
@@ -377,7 +504,7 @@ mod tests {
         let first = LineString::from(vec![(5.0, 0.0), (1.0, 0.0)]);
         let second = LineString::from(vec![(1.0, 1.0), (1.0, 5.0)]);
         let data = FabContourData { contours: vec![second, first], depths: vec![0.25, 0.5], tabs: None };
-        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS);
+        let gcode = make_gcode_contours(&CONFIG, &[data], SPEEDS, None);
 
         // From the nearer end, there and back without closing, then on from where the tool is
         let moves: Vec<_> = gcode.lines()

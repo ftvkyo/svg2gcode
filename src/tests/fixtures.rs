@@ -3,6 +3,7 @@
 //! `BLESS=1 cargo test` rewrites the summaries instead.
 //! Isolation and clearing should keep their clearance from the copper, read back from the G-code.
 //! Clearing after other jobs should remove at the surface what it would on its own, together with them.
+//! Nothing should be cut beyond the contours, where the tool links them at depth.
 //! The G-code and the overview SVGs land in `tmp/test-output/fixture-<board>/`.
 
 use std::{collections::BTreeSet, fmt::Write, path::Path};
@@ -14,6 +15,11 @@ use super::*;
 use super::sweep::sweep;
 use crate::{check::check, config::{FabConfig, JobKind}, io::gcode::make_gcode, job, shape::EPSILON};
 
+
+/// How far a cut read back from the G-code may stray from its contours: links within a tenth of the resolution, the contours' area read back within a hundredth.
+fn link_tolerance(resolution: f64) -> f64 {
+    resolution / 10.0 + resolution / 100.0
+}
 
 /// How far a cut read back from the G-code may stray from the geometry it is made from: contours are simplified within a fifth of the resolution.
 fn tolerance(resolution: f64) -> f64 {
@@ -214,10 +220,13 @@ fn check_board(board: &str) -> Result<()> {
         std::fs::write(outdir.join(config.program_name(index)), &gcode)?;
         GCodeSummary::new(&gcode)?.write(&mut summary);
 
+        // Links between contours at depth cut nothing beyond the contours themselves
         let resolution = config.machine.resolution;
+        let swept = sweep(&gcode, &fd.shape, 0.0, resolution)?;
+        let beyond = swept.difference(&fd.swept(0.0, resolution).buffer(link_tolerance(resolution))).unsigned_area();
+        ensure!(beyond < 1e-4, "{board} {} cuts {beyond:.4} mm^2 beyond its contours", job.name);
 
         if let JobKind::Isolate { clearance, .. } | JobKind::Clear { clearance, .. } = job.kind {
-            let swept = sweep(&gcode, &config.tools[&job.tool].shape, 0.0, resolution)?;
             let entered = swept.intersection(&fd.copper.buffer(clearance - tolerance(resolution))).unsigned_area();
             ensure!(entered < 1e-4, "{board} {} cuts {entered:.4} mm^2 closer than {clearance} mm to the copper", job.name);
         }
