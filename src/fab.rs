@@ -200,11 +200,9 @@ impl FabOperation {
         Self::Cut(FabContourData { tabs, ..FabContourData::new(polygons, depths, bit_radius, resolution) })
     }
 
-    /// For each part of `region`, where the tool's centre may go, rings from its edge inwards 0.4 tool diameters apart.
+    /// For each part of `region`, where the tool's centre may go, rings from its edge inwards `step` apart.
     /// The material kept is outside them, so they run the other way round than contours around copper to climb.
-    pub fn clear(region: MultiPolygon, depth: f64, radius: f64, resolution: f64) -> Self {
-        let step = 0.8 * radius;
-
+    pub fn clear(region: MultiPolygon, depth: f64, step: f64, resolution: f64) -> Self {
         let mut regions = vec![];
 
         for polygon in region {
@@ -638,7 +636,7 @@ mod tests {
             interiors: [[(x: 4.0, y: 4.0), (x: 6.0, y: 4.0), (x: 6.0, y: 6.0), (x: 4.0, y: 6.0)]],
         )]);
 
-        let FabOperation::Clear(regions) = FabOperation::clear(region, 0.1, 0.5, 0.1) else {
+        let FabOperation::Clear(regions) = FabOperation::clear(region, 0.1, 0.4, 0.1) else {
             unreachable!();
         };
         let [rings] = regions.as_slice() else {
@@ -661,7 +659,7 @@ mod tests {
         let square = |x: f64| polygon![(x: x, y: 0.0), (x: x + 2.0, y: 0.0), (x: x + 2.0, y: 2.0), (x: x, y: 2.0)];
         let region = MultiPolygon::new(vec![square(0.0), square(5.0)]);
 
-        let FabOperation::Clear(regions) = FabOperation::clear(region, 0.1, 0.5, 0.1) else {
+        let FabOperation::Clear(regions) = FabOperation::clear(region, 0.1, 0.4, 0.1) else {
             unreachable!();
         };
 

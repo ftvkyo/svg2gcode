@@ -25,7 +25,7 @@ pub fn frame(config: &FabConfig) -> Result<Option<Frame>> {
 }
 
 /// Rings that clear the board `clearance` away from the copper in `job`'s input, except what is `cleared` already, in SVG coordinates.
-fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, clearance: f64, cleared: &MultiPolygon) -> Result<FabData> {
+fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, clearance: f64, stepover: f64, cleared: &MultiPolygon) -> Result<FabData> {
     let board = config.board.as_ref().context("the config ensures clearing has a board")?;
     let input = job.input.as_ref().context("the config ensures clearing has an input")?;
     let resolution = config.machine.resolution;
@@ -48,14 +48,24 @@ fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, cle
 
     // Where the tool's centre may go and reaches some of it
     let region = board_area.difference(&copper.buffer_with_style(round(radius + clearance))).intersection(&todo.buffer_with_style(round(radius)));
-    let operation = FabOperation::clear(region, depth, radius, resolution);
+    let operation = FabOperation::clear(region.clone(), depth, stepover * 2.0 * radius, resolution);
 
     if let FabOperation::Clear(regions) = &operation {
         let paths = MultiLineString::new(regions.iter().flatten().flat_map(|r| r.contours.iter().cloned()).collect());
         let swept = paths.buffer_with_style(round(radius).line_cap(LineCap::Round(resolution / radius)));
-        let left = todo.difference(&swept).unsigned_area();
-        if left > 0.01 {
-            warn!("Job {} leaves {left:.3} mm^2 that the tool does not reach", job.name);
+        let left = todo.difference(&swept);
+
+        // Left within reach, less what simplifying the rings gives up: cusps and strips between rings too far apart
+        let reach = region.buffer_with_style(round(radius - resolution / 4.0));
+        let unreached = left.difference(&reach).unsigned_area();
+        let missed = left.intersection(&reach);
+        let cusps = missed.buffer(-resolution / 5.0).0.len();
+
+        if unreached > 0.01 {
+            warn!("Job {} leaves {unreached:.3} mm^2 that the tool does not reach", job.name);
+        }
+        if cusps > 0 {
+            warn!("Job {} leaves {cusps} cusps, {:.3} mm^2, between its rings, the stepover is too large", job.name, missed.unsigned_area());
         }
     }
 
@@ -93,7 +103,7 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig, done: &[
     }
 
     let mut fd = match job.kind {
-        JobKind::Clear { depth, clearance } => {
+        JobKind::Clear { depth, clearance, stepover } => {
             let (Some(frame), Some(side)) = (frame, job.side()) else {
                 unreachable!("the config ensures clearing has a board and a side");
             };
@@ -106,7 +116,7 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig, done: &[
                 .affine_transform(&to_svg)
                 .orient(Direction::Default);
 
-            clear(config, job, tool, depth, clearance, &cleared)?
+            clear(config, job, tool, depth, clearance, stepover, &cleared)?
         },
         _ => {
             let input = job.input.as_ref().context("the config ensures other jobs have an input")?;

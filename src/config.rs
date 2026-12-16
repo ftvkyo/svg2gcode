@@ -98,7 +98,16 @@ pub enum JobKind {
         /// isolating at 0.12 with a width of 0.3 cuts 0.12 to 0.42 from the copper, so clear at about 0.3.
         #[serde(default)]
         clearance: f64,
+        /// Distance between rings, as a share of the tool's diameter.
+        #[serde(default = "JobKind::default_stepover")]
+        stepover: f64,
     },
+}
+
+impl JobKind {
+    fn default_stepover() -> f64 {
+        0.5
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,6 +214,10 @@ impl FromStr for FabConfig {
 
             let is_pins = matches!(job.kind, JobKind::Pins { .. });
             ensure!(job.input.is_some() != is_pins, "Job {name:?} should have an input unless it makes pins");
+
+            if let JobKind::Clear { stepover, .. } = job.kind {
+                ensure!((0.05..=1.0).contains(&stepover), "Job {name:?} should step over 0.05 to 1 of the tool's diameter");
+            }
 
             let needs_board = is_pins || matches!(job.kind, JobKind::Clear { .. }) || job.side.is_some();
             match config.board {

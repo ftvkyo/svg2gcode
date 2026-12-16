@@ -62,22 +62,22 @@ copper-bottom twomes-B_Cu.svg v Some(Bottom) Isolate { depth: 0.1, clearance: 0.
   cut 235.585
   passes cw 11 ccw 1
   area cw 819.833 ccw 0.126
-clear-bottom twomes-B_Cu.svg e10 Some(Bottom) Clear { depth: 0.1, clearance: 0.0 }
+clear-bottom twomes-B_Cu.svg e10 Some(Bottom) Clear { depth: 0.1, clearance: 0.0, stepover: 0.5 }
   feed 200 rpm 12000
-  rapid 213.700
-  plunges 25
+  rapid 167.837
+  plunges 29
   depths 0.100
-  cut 696.730
-  passes cw 1 ccw 24
-  area cw 888.125 ccw 1330.510
-clear-bottom-fine twomes-B_Cu.svg e05 Some(Bottom) Clear { depth: 0.1, clearance: 0.0 }
+  cut 581.472
+  passes cw 1 ccw 28
+  area cw 888.125 ccw 1261.990
+clear-bottom-fine twomes-B_Cu.svg e05 Some(Bottom) Clear { depth: 0.1, clearance: 0.0, stepover: 0.5 }
   feed 200 rpm 12000
-  rapid 95.701
-  plunges 39
+  rapid 95.021
+  plunges 37
   depths 0.100
-  cut 96.027
-  passes cw 0 ccw 39
-  area cw 0.000 ccw 8.025
+  cut 92.326
+  passes cw 0 ccw 37
+  area cw 0.000 ccw 7.949
 copper-top twomes-F_Cu.svg v Some(Top) Isolate { depth: 0.1, clearance: 0.12, width: Some(0.5), deburr: true }
   feed 240 rpm 12000
   rapid 908.847
