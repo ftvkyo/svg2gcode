@@ -28,6 +28,12 @@ diameter = 1.0
 feed = 200
 rpm = 12000
 
+[tools.e05]
+shape = "square"
+diameter = 0.5
+feed = 200
+rpm = 12000
+
 [tools.e30]
 shape = "square"
 diameter = 3.0
@@ -75,6 +81,14 @@ clearance = 0.12
 name = "clear-bottom"
 input = "twomes-B_Cu.svg"
 tool = "e10"
+kind = "clear"
+depth = 0.1
+
+# Then the gaps too narrow for e10, only where it did not go
+[[jobs]]
+name = "clear-bottom-fine"
+input = "twomes-B_Cu.svg"
+tool = "e05"
 kind = "clear"
 depth = 0.1
 

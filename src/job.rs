@@ -24,8 +24,8 @@ pub fn frame(config: &FabConfig) -> Result<Option<Frame>> {
     Ok(Some(Frame::new(bounds, board.flip)))
 }
 
-/// Rings that clear the board `clearance` away from the copper in `job`'s input, in SVG coordinates.
-fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, clearance: f64) -> Result<FabData> {
+/// Rings that clear the board `clearance` away from the copper in `job`'s input, except what is `cleared` already, in SVG coordinates.
+fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, clearance: f64, cleared: &MultiPolygon) -> Result<FabData> {
     let board = config.board.as_ref().context("the config ensures clearing has a board")?;
     let input = job.input.as_ref().context("the config ensures clearing has an input")?;
     let resolution = config.machine.resolution;
@@ -43,13 +43,17 @@ fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, cle
     // What the job leaves alone: the copper and the gap around it
     let kept = if clearance > 0.0 { copper.buffer_with_style(round(clearance)) } else { copper.clone() };
 
-    let region = board_area.difference(&copper.buffer_with_style(round(radius + clearance)));
+    // What the job is for, leaving out slivers along the edge of what is cleared
+    let todo = board_area.difference(&kept).difference(&cleared.buffer(resolution / 10.0));
+
+    // Where the tool's centre may go and reaches some of it
+    let region = board_area.difference(&copper.buffer_with_style(round(radius + clearance))).intersection(&todo.buffer_with_style(round(radius)));
     let operation = FabOperation::clear(region, depth, radius, resolution);
 
     if let FabOperation::Clear(regions) = &operation {
         let paths = MultiLineString::new(regions.iter().flatten().flat_map(|r| r.contours.iter().cloned()).collect());
         let swept = paths.buffer_with_style(round(radius).line_cap(LineCap::Round(resolution / radius)));
-        let left = board_area.difference(&kept).difference(&swept).unsigned_area();
+        let left = todo.difference(&swept).unsigned_area();
         if left > 0.01 {
             warn!("Job {} leaves {left:.3} mm^2 that the tool does not reach", job.name);
         }
@@ -57,6 +61,7 @@ fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, cle
 
     Ok(FabData {
         speeds: Speeds::of(tool),
+        shape: tool.shape,
         operation,
         kind: job.kind.clone(),
         side: None,
@@ -64,8 +69,8 @@ fn clear(config: &FabConfig, job: &JobConfig, tool: &ToolConfig, depth: f64, cle
     })
 }
 
-/// What `job` mills, in the machine's coordinates.
-pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Result<FabData> {
+/// What `job` mills, in the machine's coordinates, after the jobs `done` before it.
+pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig, done: &[FabData]) -> Result<FabData> {
     let tool = &config.tools[&job.tool];
 
     if let JobKind::Pins { depth } = job.kind {
@@ -79,6 +84,7 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Resul
 
         return Ok(FabData {
             speeds: Speeds::of(tool),
+            shape: tool.shape,
             operation: FabOperation::drill(holes, depth),
             kind: job.kind.clone(),
             side: None,
@@ -87,7 +93,21 @@ pub fn make(config: &FabConfig, frame: Option<&Frame>, job: &JobConfig) -> Resul
     }
 
     let mut fd = match job.kind {
-        JobKind::Clear { depth, clearance } => clear(config, job, tool, depth, clearance)?,
+        JobKind::Clear { depth, clearance } => {
+            let (Some(frame), Some(side)) = (frame, job.side()) else {
+                unreachable!("the config ensures clearing has a board and a side");
+            };
+
+            // What earlier jobs on this side cut at the surface, as only the copper matters, back in SVG coordinates
+            let to_svg = frame.transform(side).inverse().context("a frame's transforms are invertible")?;
+            let cleared = done.iter()
+                .filter(|fd| fd.side == Some(side))
+                .fold(MultiPolygon::new(vec![]), |cleared, fd| cleared.union(&fd.swept(0.0, config.machine.resolution)))
+                .affine_transform(&to_svg)
+                .orient(Direction::Default);
+
+            clear(config, job, tool, depth, clearance, &cleared)?
+        },
         _ => {
             let input = job.input.as_ref().context("the config ensures other jobs have an input")?;
             FabData::new(&config.machine, &job.kind, tool, Input::open(input, config.machine.resolution)?)?
@@ -178,7 +198,7 @@ mod tests {
         ").parse::<FabConfig>()?.relative_to(&dir);
 
         let frame = frame(&config)?;
-        let FabOperation::Clear(regions) = make(&config, frame.as_ref(), &config.jobs[0])?.operation else {
+        let FabOperation::Clear(regions) = make(&config, frame.as_ref(), &config.jobs[0], &[])?.operation else {
             unreachable!();
         };
 

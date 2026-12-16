@@ -74,7 +74,7 @@ fn generate(path: &Path) -> Result<()> {
     for (index, job) in config.jobs.iter().enumerate() {
         let job_name = &job.name;
 
-        let fd = job::make(&config, frame.as_ref(), job)?;
+        let fd = job::make(&config, frame.as_ref(), job, &fds)?;
 
         info!("Job {job_name} - generated the fabdata");
 

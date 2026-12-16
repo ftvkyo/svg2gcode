@@ -1,8 +1,8 @@
 use anyhow::{bail, ensure, Result};
-use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, Buffer, Coord, Distance, Euclidean, Intersects, LineString, MultiPolygon, Orient, Point, Polygon, Simplify, Vector2DOps};
+use geo::{algorithm::{buffer::{BufferStyle, LineCap, LineJoin}, orient::Direction}, unary_union, AffineOps, AffineTransform, Area, BooleanOps, Buffer, Coord, Distance, Euclidean, Intersects, LineString, MultiLineString, MultiPolygon, Orient, Point, Polygon, Simplify, Vector2DOps};
 use log::{debug, warn};
 
-use crate::{config::{JobKind, MachineConfig, Side, ToolConfig}, io::Input, shape::EPSILON};
+use crate::{config::{JobKind, MachineConfig, Side, ToolConfig, ToolShape}, io::Input, shape::EPSILON};
 
 #[derive(Debug, Clone)]
 pub struct Hole {
@@ -328,6 +328,7 @@ impl Speeds {
 #[derive(Debug, Clone)]
 pub struct FabData {
     pub speeds: Speeds,
+    pub shape: ToolShape,
     pub operation: FabOperation,
     pub kind: JobKind,
     /// The side milled, if the job has a board.
@@ -338,7 +339,7 @@ pub struct FabData {
 
 impl FabData {
     pub fn new(config: &MachineConfig, job: &JobKind, tool: &ToolConfig, input: Input) -> Result<Self> {
-        use crate::config::{JobKind::*, TabsConfig, ToolShape};
+        use crate::config::{JobKind::*, TabsConfig};
 
         let is_drill = matches!(tool.shape, ToolShape::Drill { .. });
         let mut copper = MultiPolygon::new(vec![]);
@@ -437,6 +438,7 @@ impl FabData {
 
         Ok(FabData {
             speeds: Speeds::of(tool),
+            shape: tool.shape,
             operation,
             kind: job.clone(),
             side: None,
@@ -471,6 +473,39 @@ impl FabData {
                 contours(slots);
             },
         }
+    }
+
+    /// Where the job cuts `level` or more below the surface, within a hundredth of `resolution`.
+    /// A cut is as wide there as a cut that much shallower is at the surface.
+    pub fn swept(&self, level: f64, resolution: f64) -> MultiPolygon {
+        let round = |radius: f64| round(radius, resolution / 100.0);
+        let reaches = |depth: f64| depth > level - EPSILON;
+
+        let contours = |data: &FabContourData| {
+            // Tabs stand above the deepest pass
+            let depth = data.depths.iter().copied().fold(0.0, f64::max);
+            let depth = data.tabs.map_or(depth, |t| t.depth.min(depth));
+            let radius = self.shape.radius(depth - level);
+            match reaches(depth) && radius > 0.0 {
+                true => MultiLineString::new(data.contours.clone()).buffer_with_style(round(radius)),
+                false => MultiPolygon::new(vec![]),
+            }
+        };
+
+        let holes = |data: &FabHoleData| match reaches(data.depth) {
+            true => unary_union(&data.holes.iter().flat_map(|h| Point::from(h.center).buffer_with_style(round(h.radius))).collect::<Vec<_>>()),
+            false => MultiPolygon::new(vec![]),
+        };
+
+        let parts: Vec<_> = match &self.operation {
+            FabOperation::Engrave(rings) => rings.iter().map(contours).collect(),
+            FabOperation::Clear(regions) => regions.iter().flatten().map(contours).collect(),
+            FabOperation::Cut(data) => vec![contours(data)],
+            FabOperation::Drilling(data) => vec![holes(data)],
+            FabOperation::Boring { data, slots, .. } => vec![holes(data), contours(slots)],
+        };
+
+        parts.iter().fold(MultiPolygon::new(vec![]), |swept, part| swept.union(part))
     }
 }
 

@@ -90,7 +90,7 @@ pub enum JobKind {
     Pins {
         depth: f64,
     },
-    /// The board's area away from the copper.
+    /// The board's area away from the copper, except what earlier jobs on the same side cut at the surface.
     Clear {
         depth: f64,
         /// Gap between the copper and the cut, 0 by default.

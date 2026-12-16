@@ -2,12 +2,13 @@
 //! Each job's G-code is summarised and compared against the board's `summary.txt`.
 //! `BLESS=1 cargo test` rewrites the summaries instead.
 //! Isolation and clearing should keep their clearance from the copper, read back from the G-code.
+//! Clearing after other jobs should remove at the surface what it would on its own, together with them.
 //! The G-code and the overview SVGs land in `tmp/test-output/fixture-<board>/`.
 
 use std::{collections::BTreeSet, fmt::Write, path::Path};
 
 use anyhow::{bail, Context, Result};
-use geo::{Area, BooleanOps, Buffer, Coord, LineString, Polygon, Vector2DOps};
+use geo::{Area, BooleanOps, Buffer, Coord, LineString, MultiPolygon, Polygon, Vector2DOps};
 
 use super::*;
 use super::sweep::sweep;
@@ -198,6 +199,7 @@ fn check_board(board: &str) -> Result<()> {
 
     let mut summary = String::new();
     let mut fds = vec![];
+    let mut programs: Vec<String> = vec![];
 
     let frame = job::frame(&config)?;
 
@@ -206,20 +208,37 @@ fn check_board(board: &str) -> Result<()> {
         let side = if config.board.is_some() { format!(" {:?}", job.side()) } else { String::new() };
         writeln!(summary, "{} {input} {}{side} {:?}", job.name, job.tool, job.kind)?;
 
-        let fd = job::make(&config, frame.as_ref(), job)?;
+        let fd = job::make(&config, frame.as_ref(), job, &fds)?;
 
         let gcode = make_gcode(&config.machine, &fd);
         std::fs::write(outdir.join(config.program_name(index)), &gcode)?;
         GCodeSummary::new(&gcode)?.write(&mut summary);
 
+        let resolution = config.machine.resolution;
+
         if let JobKind::Isolate { clearance, .. } | JobKind::Clear { clearance, .. } = job.kind {
-            let resolution = config.machine.resolution;
             let swept = sweep(&gcode, &config.tools[&job.tool].shape, 0.0, resolution)?;
             let entered = swept.intersection(&fd.copper.buffer(clearance - tolerance(resolution))).unsigned_area();
             ensure!(entered < 1e-4, "{board} {} cuts {entered:.4} mm^2 closer than {clearance} mm to the copper", job.name);
         }
 
+        if matches!(job.kind, JobKind::Clear { .. }) {
+            let everything = make_gcode(&config.machine, &job::make(&config, frame.as_ref(), job, &[])?);
+
+            let mut before = MultiPolygon::new(vec![]);
+            for (done, program) in fds.iter().zip(&programs).filter(|(done, _)| done.side == fd.side) {
+                before = before.union(&sweep(program, &done.shape, 0.0, resolution)?);
+            }
+            let rest = before.union(&sweep(&gcode, &fd.shape, 0.0, resolution)?);
+            let again = before.union(&sweep(&everything, &fd.shape, 0.0, resolution)?);
+
+            let missed = again.difference(&rest.buffer(tolerance(resolution))).unsigned_area();
+            let extra = rest.difference(&again.buffer(tolerance(resolution))).unsigned_area();
+            ensure!(missed < 1e-4 && extra < 1e-4, "{board} {} leaves {missed:.4} mm^2 and cuts {extra:.4} mm^2 more than clearing everything again", job.name);
+        }
+
         fds.push(fd);
+        programs.push(gcode);
     }
 
     for (file_name, document) in job::overviews(&config, frame.as_ref(), &fds)? {
