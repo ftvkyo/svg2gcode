@@ -204,21 +204,25 @@ impl FabOperation {
     /// The material kept is outside them, so they run the other way round than contours around copper to climb.
     pub fn clear(region: MultiPolygon, depth: f64, radius: f64, resolution: f64) -> Self {
         let step = 0.8 * radius;
-        let style = BufferStyle::new(-step).line_join(LineJoin::Round(resolution / step));
 
         let mut regions = vec![];
 
         for polygon in region {
             let mut rings = vec![];
-            let mut area = MultiPolygon::new(vec![polygon]);
+            let part = MultiPolygon::new(vec![polygon]);
+            let mut area = part.clone();
+            let mut k = 0;
 
             while !area.0.is_empty() {
-                let contours = rings_of(area.clone(), Direction::Default, resolution);
+                let contours = rings_of(area, Direction::Default, resolution);
                 if !contours.is_empty() {
                     rings.push(FabContourData { contours, depths: vec![depth], tabs: None });
                 }
 
-                area = area.buffer_with_style(style.clone());
+                // Inset the part itself: insetting the last ring again piles up arc vertices that stall the buffer
+                k += 1;
+                let inset = step * k as f64;
+                area = part.buffer_with_style(BufferStyle::new(-inset).line_join(LineJoin::Round(resolution / inset)));
                 area.0.retain(|p| p.unsigned_area() > EPSILON);
             }
 
