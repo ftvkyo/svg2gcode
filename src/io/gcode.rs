@@ -4,23 +4,57 @@ use log::warn;
 use crate::{config::MachineConfig, fab::{FabContourData, FabData, FabHoleData, FabOperation, Hole, Speeds, Tabs}, io::gcode_generator::GCodeGenerator, shape::EPSILON};
 
 
-/// Vertices `contour` can start at: any of a ring, either end of an open path.
-fn starts(contour: &LineString) -> Vec<usize> {
+/// Where to enter `contour` nearest to `now`: either end of an open path, or anywhere along a ring.
+/// Returns the segment it is on and the point.
+fn entry(contour: &LineString, now: Coord) -> (usize, Coord) {
     let last = contour.0.len() - 1;
-    if contour.is_closed() {
-        (0..last).collect()
-    } else {
-        vec![0, last]
+    let distance = |p: &Coord| (*p - now).magnitude_squared();
+
+    if !contour.is_closed() {
+        return match distance(&contour.0[last]) < distance(&contour.0[0]) {
+            true => (last, contour.0[last]),
+            false => (0, contour.0[0]),
+        };
     }
+
+    contour.lines().enumerate()
+        .map(|(i, line)| {
+            let t = (now - line.start).dot_product(line.delta()) / line.delta().magnitude_squared().max(EPSILON);
+            let point = match t {
+                t if t <= 0.0 => line.start,
+                t if t >= 1.0 => line.end,
+                t => line.start + line.delta() * t,
+            };
+            (i, point)
+        })
+        .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
+        .unwrap()
 }
 
-fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, usize) {
-    return contours.iter()
+/// `contour` from where it is entered: an open path to its other end, a ring round to the entry again.
+fn path_from(contour: &LineString, (segment, point): (usize, Coord)) -> Vec<Coord> {
+    if !contour.is_closed() {
+        return match segment {
+            0 => contour.0.clone(),
+            _ => contour.0.iter().rev().copied().collect(),
+        };
+    }
+
+    let mut path: Vec<_> = std::iter::once(point)
+        .chain(contour.0[segment + 1..].iter().copied())
+        .chain(contour.0[1..=segment].iter().copied())
+        .chain(std::iter::once(point))
+        .collect();
+    path.dedup();
+    path
+}
+
+fn find_next_contour(contours: &Vec<&LineString>, now: Coord) -> (usize, (usize, Coord)) {
+    contours.iter()
+        .map(|c| entry(c, now))
         .enumerate()
-        .flat_map(|(ci, c)| starts(c).into_iter().map(move |vi| (ci, vi, c.0[vi])))
-        .min_by(|(_, _, a), (_, _, b)| (*a - now).magnitude_squared().total_cmp(&(*b - now).magnitude_squared()))
-        .map(|(ci, vi, _)| (ci, vi))
-        .unwrap();
+        .min_by(|(_, (_, a)), (_, (_, b))| (*a - now).magnitude_squared().total_cmp(&(*b - now).magnitude_squared()))
+        .unwrap()
 }
 
 
@@ -73,16 +107,10 @@ fn split_at_tabs(ring: &[Coord], tabs: &Tabs, now: Coord) -> Option<Vec<(Coord, 
 fn mill_contours(gcode: &mut GCodeGenerator, data: &FabContourData, now: &mut Coord) {
     let mut contours: Vec<_> = data.contours.iter().collect();
     while !contours.is_empty() {
-        let (ci, vi) = find_next_contour(&contours, *now);
+        let (ci, at) = find_next_contour(&contours, *now);
         let contour = contours.remove(ci);
         let closed = contour.is_closed();
-
-        let len = contour.0.len();
-        let path: Vec<_> = match closed {
-            true => contour.0[vi..len - 1].iter().chain(&contour.0[..=vi]).copied().collect(),
-            false if vi == 0 => contour.0.clone(),
-            false => contour.0.iter().rev().copied().collect(),
-        };
+        let path = path_from(contour, at);
 
         // Outside contours run clockwise
         let tabs = data.tabs.filter(|_| contour.is_cw());
@@ -138,8 +166,8 @@ fn make_gcode_contours(config: &MachineConfig, rings: &[FabContourData], speeds:
 /// How far the nearest start of `data`'s contours is from `now`.
 fn distance_to(data: &FabContourData, now: Coord) -> f64 {
     let contours: Vec<_> = data.contours.iter().collect();
-    let (ci, vi) = find_next_contour(&contours, now);
-    (contours[ci].0[vi] - now).magnitude()
+    let (_, (_, point)) = find_next_contour(&contours, now);
+    (point - now).magnitude()
 }
 
 

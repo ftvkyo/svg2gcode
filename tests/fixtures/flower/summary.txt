@@ -23,7 +23,7 @@ copper-bottom flower-B_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: No
   area cw 77.673 ccw 0.000
 copper-top flower-F_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: None, deburr: false }
   feed 240 rpm 12000
-  rapid 129.112
+  rapid 128.361
   plunges 14
   depths 0.100
   cut 162.238

@@ -1,6 +1,6 @@
 tour gingerbread-Edge_Cuts.svg v Isolate { depth: 0.0, clearance: 0.0, width: None, deburr: false }
   feed 240 rpm 12000
-  rapid 229.050
+  rapid 229.572
   plunges 10
   depths none
   cut 1184.880
@@ -14,7 +14,7 @@ bore-mounting gingerbread-Holes.svg e32 Bore { depth: 1.6, step: 0.25, diameter_
   bore 89.700 107.950 1.445
 copper-top gingerbread-F_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: None, deburr: false }
   feed 240 rpm 12000
-  rapid 226.454
+  rapid 225.947
   plunges 5
   depths 0.100
   cut 608.726
@@ -22,7 +22,7 @@ copper-top gingerbread-F_Cu.svg v Isolate { depth: 0.1, clearance: 0.12, width: 
   area cw 6195.519 ccw 452.398
 edge gingerbread-Edge_Cuts.svg e30 Cut { depth: 1.6, step: 0.4, tabs: Some(TabsConfig { count: 4, width: 3.0, height: 0.5 }) }
   feed 200 rpm 8000
-  rapid 256.206
+  rapid 256.199
   plunges 5
   tabs 8
   depths 0.400 0.800 1.200 1.600
